@@ -100,6 +100,8 @@ scripts/config --keep-case -e CONFIG_CFG80211 -e CONFIG_MAC80211 -e CONFIG_RFKIL
 scripts/config -e CONFIG_ZSMALLOC -e CONFIG_ZRAM -e CONFIG_ZRAM_BACKEND_LZ4 -e CONFIG_CRYPTO_LZ4
 
 cd "$KDIR"
+# no build machine identity in the image: "Linux version ... (mochi@mochi) ... UTC"
+export KBUILD_BUILD_USER=mochi KBUILD_BUILD_HOST=mochi TZ=UTC
 make ARCH=arm64 CROSS_COMPILE="ccache $CROSS" olddefconfig >/dev/null
 time make ARCH=arm64 CROSS_COMPILE="ccache $CROSS" -j"$JOBS" Image rockchip/$DTB.dtb 2>&1 \
   | grep -E "error|warning: .*panel|^  (LD|OBJCOPY|DTC) " | tail -40

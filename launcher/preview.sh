@@ -160,15 +160,15 @@ run unlock a $(dn 17) a shot:54b-more-settings
 run unlock a $(dn 17) a $(dn 1) right right shot:54c-screen-look-lcd
 run unlock a $(dn 17) a $(dn 13) shot:54d-more-bottom a shot:54e-reset
 run unlock a $(dn 17) a $(dn 6) a shot:54f-show-systems right shot:54g-show-systems-hidden
-run unlock a $(dn 14) a shot:54h-controls
-run unlock a $(dn 12) a shot:54i-pin
+run unlock a $(dn 15) a shot:54h-controls
+run unlock a $(dn 13) a shot:54i-pin
 run down right right shot:8F-home-music-button a shot:8G-music down down a shot:8H-music-playing
 # Date & time: row, page, another zone, the editor (24 h and 12 h)
 run unlock a $(dn 17) a $(dn 12) shot:56b-settings-autosleep right shot:56c-settings-autosleep-15
-run unlock a $(dn 9) shot:57-settings-time a shot:58-clock
-run unlock a $(dn 9) a right right right shot:58b-clock-zone
-run unlock a $(dn 9) a down down a right up shot:59-clock-edit
-run unlock a $(dn 9) a down right down a right right right shot:59b-clock-edit-12h
+run unlock a $(dn 10) shot:57-settings-time a shot:58-clock
+run unlock a $(dn 10) a right right right shot:58b-clock-zone
+run unlock a $(dn 10) a down down a right up shot:59-clock-edit
+run unlock a $(dn 10) a down right down a right right right shot:59b-clock-edit-12h
 run unlock a $(dn 18) shot:59c-settings-about a shot:59d-about
 # Sticks: live view + dead zone / sensitivity, and the calibration (rolling step)
 run unlock a $(dn 16) a shot:59e-sticks
@@ -184,7 +184,7 @@ run a right right shot:61-welcome-look
 run a right a shot:62-welcome-tips
 theme 0
 # Wi-Fi (simulated wpa_cli) and the keyboard
-D4="down down down down down"   # Wi-Fi row (Add games +1, covers +2)
+D4="down down down down down down"   # Wi-Fi row (Add games +1, covers +2)
 XUMM_WIFI=off run unlock a $D4 shot:70-settings-wifi
 # Add games over Wi-Fi: the page with the address + code (server on a spare port here)
 XUMM_WIFI=online XUMM_IP=192.168.1.42 XUMM_WEB_PORT=8089 run unlock a $D4 down shot:65-settings-add a shot:66-add-games
@@ -227,7 +227,7 @@ SRCH="down a start down down right right right right right right a up up left le
 run $SRCH shot:9A-search-typing
 run $SRCH start shot:9B-search-results
 run $SRCH start b shot:9C-search-cleared
-D7="down down down down down down down down"   # Achievements row
+D7="down down down down down down down down down"   # Achievements row
 XUMM_WIFI=online run unlock a $D7 shot:96-settings-achievements
 XUMM_WIFI=online run unlock a $D7 a shot:97-achievements
 XUMM_WIFI=online run unlock a $D7 a a a right a right a shot:98-ra-username

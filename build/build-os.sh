@@ -36,6 +36,8 @@ find drivers/input/joystick arch/arm64/boot/dts/rockchip -name '*.rej' -delete 2
 scripts/config --set-str CONFIG_INITRAMFS_SOURCE "" -e CONFIG_DRM_PANFROST -e CONFIG_EXFAT_FS \
   -e CONFIG_ZSMALLOC -e CONFIG_ZRAM -e CONFIG_ZRAM_BACKEND_LZ4 -e CONFIG_CRYPTO_LZ4 \
   --set-str CONFIG_DEFAULT_HOSTNAME "mochi"
+# no build machine identity in the image: "Linux version ... (mochi@mochi) ... UTC"
+export KBUILD_BUILD_USER=mochi KBUILD_BUILD_HOST=mochi TZ=UTC
 make ARCH=arm64 CROSS_COMPILE="ccache aarch64-linux-gnu-" olddefconfig >/dev/null
 make ARCH=arm64 CROSS_COMPILE="ccache aarch64-linux-gnu-" -j"$(nproc)" Image rockchip/$DTB.dtb \
   > "$ROOT/out/build-os.log" 2>&1 || { tail -20 "$ROOT/out/build-os.log"; exit 1; }
@@ -46,6 +48,13 @@ cp arch/arm64/boot/dts/rockchip/$DTB.dtb "$ROOT/out/os/$DTB.dtb"
 # the profiler for "where does a slow game's time go" (build/build-perf.sh), if built
 EXTRA=
 PERF=$ROOT/build/perf-arm64/perf.stripped
-[ -f "$PERF" ] && EXTRA="--extra $PERF:tools/perf"
+if [ -f "$PERF" ]; then
+  # without the builder's home folder in it (same-length placeholder, as in
+  # buildroot/board/post-build.sh)
+  cp "$PERF" "$ROOT/out/os/perf"
+  H="${HOME%/}" R=$(printf '%s' "${HOME%/}" | sed 's#[^/]#_#g') \
+    perl -pi -e 'BEGIN { $h = quotemeta($ENV{H}); $r = $ENV{R} } s/$h/$r/g' "$ROOT/out/os/perf"
+  EXTRA="--extra $ROOT/out/os/perf:tools/perf"
+fi
 python3 "$HERE/make_card.py" --stock-image "$STOCK_IMAGE" --kernel "$ROOT/out/os/Image" --dtb "$ROOT/out/os/$DTB.dtb" \
   --rootfs "$ROOTFS" --out "$REPO/out/mochi-os.img" $EXTRA
