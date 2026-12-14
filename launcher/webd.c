@@ -31,6 +31,19 @@
 #define WEB_CARD "/media/sd1"
 #endif
 #define WEB_STATUS "/tmp/xumm-web-status"
+#ifndef WEB_AREA                 /* the Mochi card's games area (exFAT), when startup.sh made one */
+#define WEB_AREA "/media/sd3"
+#endif
+static int web_area_on(void) {   /* games/ and music/ go there: it is the big part of the card */
+  FILE *f = fopen("/proc/mounts", "r"); char l[600], d[256], m[256]; int on = 0;
+  while (f && !on && fgets(l, sizeof l, f)) on = sscanf(l, "%255s %255s", d, m) == 2 && !strcmp(m, WEB_AREA);
+  if (f) fclose(f);
+  return on;
+}
+static const char *web_base(const char *path) {       /* which card part a full path is on */
+  size_t la = strlen(WEB_AREA);
+  return !strncmp(path, WEB_AREA, la) && path[la] == '/' ? WEB_AREA : WEB_CARD;
+}
 
 static const char *wd_pin;
 static int web_files;                      /* files received since start */
@@ -78,7 +91,7 @@ static int seg_is(const char *seg, size_t l, const char *name) { return l == str
 static int web_path_ex(const char *rel, char *out, size_t n, int ro) {
   if (!*rel || rel[0] == '/' || strlen(rel) > 400) return 0;
   const char *seg = rel;
-  int mochi = 0;
+  int mochi = 0, big = 0;
   for (int k = 0;; k++) {
     const char *e = strchr(seg, '/');
     size_t l = e ? (size_t)(e - seg) : strlen(seg);
@@ -90,19 +103,20 @@ static int web_path_ex(const char *rel, char *out, size_t n, int ro) {
     }
     if (k == 0) {
       mochi = ro && seg_is(seg, l, "mochi");
+      big = seg_is(seg, l, "games") || seg_is(seg, l, "music");
       if (!mochi && !seg_is(seg, l, "games") && !seg_is(seg, l, "bios") && !seg_is(seg, l, "music")) return 0;
     }
     if (k == 1 && mochi && !seg_is(seg, l, "saves") && !seg_is(seg, l, "states") && !seg_is(seg, l, "screenshots")) return 0;
     if (!e) { if (mochi && k == 0) return 0; break; }       /* not mochi/ itself */
     seg = e + 1;
   }
-  snprintf(out, n, "%s/%s", WEB_CARD, rel);
+  snprintf(out, n, "%s/%s", big && web_area_on() ? WEB_AREA : WEB_CARD, rel);
   return 1;
 }
 static int web_path(const char *rel, char *out, size_t n) { return web_path_ex(rel, out, n, 0); }
 static void web_mkdirs(const char *path) {            /* mkdir -p of the parent folders */
   char p[600]; snprintf(p, sizeof p, "%s", path);
-  for (char *s = p + strlen(WEB_CARD) + 1; (s = strchr(s, '/')); s++) { *s = 0; mkdir(p, 0755); *s = '/'; }
+  for (char *s = p + strlen(web_base(p)) + 1; (s = strchr(s, '/')); s++) { *s = 0; mkdir(p, 0755); *s = '/'; }
 }
 static void json_str(FILE *f, const char *s) {
   fputc('"', f);
@@ -124,7 +138,7 @@ static void web_status(const char *fmt, ...) {
 
 static void web_info(int c) {
   struct statvfs v; unsigned long long fr = 0, tot = 0;
-  if (!statvfs(WEB_CARD, &v)) { fr = (unsigned long long)v.f_bavail * v.f_frsize; tot = (unsigned long long)v.f_blocks * v.f_frsize; }
+  if (!statvfs(web_area_on() ? WEB_AREA : WEB_CARD, &v)) { fr = (unsigned long long)v.f_bavail * v.f_frsize; tot = (unsigned long long)v.f_blocks * v.f_frsize; }
   char *buf = NULL; size_t len = 0;
   FILE *f = open_memstream(&buf, &len);
   if (!f) { web_err(c, 500, "memory"); return; }
@@ -167,9 +181,12 @@ static void web_put(int c, const char *rel, long long size, const char *have, si
   char p[600], part[620];
   if (!web_path(rel, p, sizeof p) || !strchr(rel, '/')) { web_err(c, 400, "bad path"); return; }
   if (size < 0) { web_err(c, 400, "no length"); return; }
-  if (size >= 4294967295LL) { web_err(c, 413, "Files over 4 GB don't fit the card's FAT32 - use .cso or .chd"); return; }
+  const char *base = web_base(p);                       /* the games area is exFAT: no 4 GB limit */
+  if (strcmp(base, WEB_AREA) && size >= 4294967295LL) {
+    web_err(c, 413, "Files over 4 GB don't fit the card's FAT32 - use .cso or .chd"); return;
+  }
   struct statvfs v;
-  if (!statvfs(WEB_CARD, &v) && (unsigned long long)size + (8 << 20) > (unsigned long long)v.f_bavail * v.f_frsize) {
+  if (!statvfs(base, &v) && (unsigned long long)size + (8 << 20) > (unsigned long long)v.f_bavail * v.f_frsize) {
     web_err(c, 507, "The card is full"); return;
   }
   web_mkdirs(p);

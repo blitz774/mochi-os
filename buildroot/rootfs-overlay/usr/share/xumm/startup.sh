@@ -37,6 +37,32 @@ mount -t vfat -o rw,noatime,utf8,shortname=mixed "${disk}p1" /media/sd1 || true
 # rename on the same card, nothing is copied or deleted
 if [ -d /media/sd1/xumm ] && [ ! -e /media/sd1/mochi ]; then mv /media/sd1/xumm /media/sd1/mochi && sync; fi
 mkdir -p /media/sd1/games /media/sd1/bios /media/sd1/mochi/logs
+
+# games area: on a card bigger than the Mochi image, the unused rest of the card becomes
+# partition 3 (exFAT "MOCHI GAMES", a second drive on a PC), made once on the first start.
+# Its games and music show with the others; Add games uploads go there. Only a freshly
+# made partition is ever formatted (marker file). An empty file mochi/no-games-area
+# leaves the card as it is.
+mkdir -p /media/sd3
+GA=/media/sd1/mochi/.games-area-new
+GALOG=/media/sd1/mochi/logs/games-area.log
+if [ ! -b "${disk}p3" ] && [ ! -e /media/sd1/mochi/no-games-area ] && [ -b "$disk" ]; then
+  /usr/bin/xumm-launcher --expand "$disk" >> "$GALOG" 2>&1; r=$?
+  if [ "$r" = 0 ] || [ "$r" = 3 ]; then : > "$GA"; sync; fi
+  [ "$r" = 3 ] && reboot -f                      # the kernel sees partition 3 after a restart
+  i=0
+  while [ "$r" = 0 ] && [ ! -b "${disk}p3" ] && [ $i -lt 10 ]; do sleep 1; i=$((i + 1)); done
+fi
+if [ -b "${disk}p3" ]; then
+  if [ -e "$GA" ]; then
+    if mkfs.exfat -L "MOCHI GAMES" "${disk}p3" >> "$GALOG" 2>&1; then
+      rm -f "$GA"; sync
+      echo "Made room for games: the rest of the card is ready" > /tmp/xumm-toast
+    fi
+  fi
+  [ -e "$GA" ] || { mount -t exfat -o rw,noatime "${disk}p3" /media/sd3 2>>"$GALOG" &&
+    mkdir -p /media/sd3/games /media/sd3/music; }
+fi
 # stick calibration from Settings > Sticks (per-direction scaling, "p0 n0 p1 n1 ..."):
 # the joypad driver starts with the device tree's values on every boot
 # which way each stick axis points (Calibrate, "i0 i1 i2 i3"; consoles are wired both ways)
