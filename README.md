@@ -665,15 +665,25 @@ passwords: don't share it.
 
 ## Updating Mochi without losing saves
 
-A new Mochi version comes as a new card image, and **writing an image erases the card**. So:
+From version 1.0.1 on, Mochi updates itself, and your games, saves and settings stay where
+they are:
 
-1. Switch the console off and put the Mochi card in your computer.
-2. **Copy the `mochi` folder** (and `games`, `bios` if they are on this card) to your computer.
-3. Write the new `mochi-os.img` to the card (as in [Install](#install-step-by-step)).
-4. Copy `mochi`, `games` and `bios` back onto the card.
+1. Download **`mochi-update-<version>.tar`** from the
+   [Releases](https://github.com/blitz774/mochi-os/releases) page (about 100 MB; don't unpack
+   it).
+2. Copy it to the top folder of the Mochi card (the `MOCHI GAMES` or `MAGICX` drive).
+3. On the console: **Settings → Update Mochi** shows the new version. Press **A**, wait about a
+   minute, and Mochi restarts into it.
 
-(Or, from your phone: Settings → Add games → **Download everything (.zip)** first.)
-Games on a second card are not touched by updating.
+Mochi checks the whole file before changing anything, writes the new version next to the one
+that's running, checks it again on the card, and only then switches. If anything fails, it
+stops and the console stays as it was (details in `mochi/logs/update.log`).
+
+**Coming from 1.0.0, or a card the updater says it can't update:** write the full image once.
+Writing an image erases the card, so first copy the `mochi` folder (and `games`, `bios`) to your
+computer, write the new `mochi-os.img` (as in [Install](#install-step-by-step)), and copy them
+back. (Or, from your phone: Settings → Add games → **Download everything (.zip)** first.) Games
+on a second card are never touched.
 
 ---
 
