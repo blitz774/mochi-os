@@ -997,13 +997,23 @@ static void write_retroarch_cfg(void) {
   /* SDL2 turns pads it recognises into "game controllers"; RetroArch then indexes buttons
    * by SDL_GameControllerButton, not by raw joystick button. Ask SDL which it will be and
    * translate, so the mapping is right either way. */
-  int remap[KEY_MAX + 1], ctl_mode = 0, l2ax = 0, r2ax = 0;
+  int remap[KEY_MAX + 1], ctl_mode = 0, l2ax = 0, r2ax = 0, self = 0;
   for (int c = 0; c <= KEY_MAX; c++) remap[c] = idx[c];
   (void)ctl_mode;
 #ifndef PREVIEW
   if (!SDL_WasInit(SDL_INIT_GAMECONTROLLER)) SDL_InitSubSystem(SDL_INIT_GAMECONTROLLER);
-  if (SDL_NumJoysticks() > 0 && SDL_IsGameController(0)) {
-    SDL_GameController *gc = SDL_GameControllerOpen(0);
+  /* the console's own pad by name (a USB pad plugged in before switching on can come first
+   * in SDL's list): it stays player 1 */
+  {
+    char pn[256] = "";
+    if (padfd >= 0) ioctl(padfd, EVIOCGNAME(sizeof pn), pn);
+    for (int j = 0; *pn && j < SDL_NumJoysticks(); j++) {
+      const char *nm = SDL_JoystickNameForIndex(j);
+      if (nm && !strcmp(nm, pn)) { self = j; break; }
+    }
+  }
+  if (SDL_NumJoysticks() > self && SDL_IsGameController(self)) {
+    SDL_GameController *gc = SDL_GameControllerOpen(self);
     if (gc) {
       ctl_mode = 1;
       for (int c = 0; c <= KEY_MAX; c++) {
@@ -1126,6 +1136,23 @@ static void write_retroarch_cfg(void) {
              "input_player1_l_y_plus_axis = \"+1\"\ninput_player1_l_y_minus_axis = \"-1\"\n"
              "input_player1_r_x_plus_axis = \"+2\"\ninput_player1_r_x_minus_axis = \"-2\"\n"
              "input_player1_r_y_plus_axis = \"+3\"\ninput_player1_r_y_minus_axis = \"-3\"\n");
+  /* Player 2: a USB controller (USB-C OTG adapter), plugged in before or during a game. Any
+   * pad SDL knows (Xbox, PlayStation, 8BitDo...) is a "game controller" with the standard
+   * button numbers (SDL_GameControllerButton: A 0, B 1, X 2, Y 3, Back 4, Start 6, L3 7,
+   * R3 8, L 9, R 10, d-pad 11-14; triggers = axes 4/5), so one layout fits them all. The
+   * console's own pad stays player 1 (self). RetroPad B is the bottom button (SDL A). */
+  fprintf(f, "input_max_users = \"2\"\ninput_player1_joypad_index = \"%d\"\ninput_player2_joypad_index = \"%d\"\n"
+             "input_player2_b_btn = \"0\"\ninput_player2_a_btn = \"1\"\ninput_player2_y_btn = \"2\"\n"
+             "input_player2_x_btn = \"3\"\ninput_player2_select_btn = \"4\"\ninput_player2_start_btn = \"6\"\n"
+             "input_player2_l3_btn = \"7\"\ninput_player2_r3_btn = \"8\"\ninput_player2_l_btn = \"9\"\n"
+             "input_player2_r_btn = \"10\"\ninput_player2_up_btn = \"11\"\ninput_player2_down_btn = \"12\"\n"
+             "input_player2_left_btn = \"13\"\ninput_player2_right_btn = \"14\"\n"
+             "input_player2_l2_axis = \"+4\"\ninput_player2_r2_axis = \"+5\"\n"
+             "input_player2_l_x_plus_axis = \"+0\"\ninput_player2_l_x_minus_axis = \"-0\"\n"
+             "input_player2_l_y_plus_axis = \"+1\"\ninput_player2_l_y_minus_axis = \"-1\"\n"
+             "input_player2_r_x_plus_axis = \"+2\"\ninput_player2_r_x_minus_axis = \"-2\"\n"
+             "input_player2_r_y_plus_axis = \"+3\"\ninput_player2_r_y_minus_axis = \"-3\"\n",
+          self, self == 0 ? 1 : 0);
   fclose(f);
   write_core_options(-1);
 }
@@ -5359,11 +5386,12 @@ static void write_game_cfg(int sys) {
    * there before); systems with real sticks keep them as sticks */
   int analog = !strcmp(k, "n64") || !strcmp(k, "ps1") || !strcmp(k, "psp") || !strcmp(k, "nds") ||
                !strcmp(k, "dos");
-  fprintf(f, "input_player1_analog_dpad_mode = \"%d\"\n", analog ? 0 : 1);
+  fprintf(f, "input_player1_analog_dpad_mode = \"%d\"\ninput_player2_analog_dpad_mode = \"%d\"\n",
+          analog ? 0 : 1, analog ? 0 : 1);
   /* PlayStation: a DualShock (517 = RETRO_DEVICE_SUBCLASS(ANALOG, 1)), not the original
    * digital pad, so the sticks work in 3D games and DualShock-only games run at all. It
    * starts in digital mode like the real one; games switch it, L3+R3 does by hand. */
-  if (!strcmp(k, "ps1")) fputs("input_libretro_device_p1 = \"517\"\n", f);
+  if (!strcmp(k, "ps1")) fputs("input_libretro_device_p1 = \"517\"\ninput_libretro_device_p2 = \"517\"\n", f);
   /* rewind (Settings): hold L2. On every system that doesn't use L2 itself, and only bound
    * for those games, so L2 keeps working normally everywhere else */
   if (set_rewind && sys_rewind(k) && (ra_l2_btn >= 0 || ra_l2_axis)) {

@@ -324,6 +324,13 @@ File names are case-sensitive: use them exactly as written.
 | **R2** (or R3) | touch |
 | **L3** (hold) | microphone ("blow") |
 
+### A second player
+
+Plug a USB controller into the USB-C port (with a USB-C OTG adapter), before or during a
+game: it becomes **player 2** in every system except PSP and DS. Most controllers work
+straight away (Xbox, PlayStation, 8BitDo, Switch-style and other well-known pads), laid out
+like the console's own buttons. The console's own controls always stay player 1.
+
 ### On-screen keyboard (Wi-Fi password, search, sign-in)
 
 **A** type · **B** delete · **Y** shift / symbols · **X** show or hide a password · **START** done
