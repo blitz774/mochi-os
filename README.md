@@ -352,6 +352,9 @@ the count updates as you type, **START** shows the results. **B** clears the sea
 
 <img src="docs/screenshots/game-options.png" width="320"> <img src="docs/screenshots/cheats.png" width="320">
 
+Under the game's name: the year, who made it, the genre and how many can play, from the
+libretro game database (for games it knows).
+
 - **Cheats**: ready-made cheat lists for thousands of games. Switch cheats on, then **START** to
   play. If there are several lists for a game, **L/R** switches between them.
 - **Saves**: your current resume point plus the **three earlier ones**. Pick one to go back to

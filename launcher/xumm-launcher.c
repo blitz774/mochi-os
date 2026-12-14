@@ -1842,6 +1842,68 @@ static void cheat_find(void) {
   }
   if (d) closedir(d);
 }
+/* Game info (game menu): year, maker, genre and players from the libretro-database
+ * catalogue (xumm-cheats: gameinfo/<system>.tsv, "name year developer publisher genre
+ * players", tab-separated), matched to the game the same way as the cheat lists. Read when
+ * the menu opens, for that one game; a quick substring test skips most lines unparsed. */
+#ifndef GAMEINFO
+#define GAMEINFO "/usr/share/xumm/gameinfo"
+#endif
+static int gi_for = -1;
+static char gi_line[200];
+static const char *game_info(int g) {
+  if (g == gi_for) return gi_line;
+  gi_for = g; gi_line[0] = 0;
+  int si = games[g].sys;
+  if (si < 0 || si >= NSYS || !SYSTEMS[si].db) return gi_line;
+  char path[400]; snprintf(path, sizeof path, GAMEINFO "/%s.tsv", SYSTEMS[si].db);
+  FILE *f = fopen(path, "r");
+  if (!f) return gi_line;
+  char rom[300], tb[MAXTOK][24], tt[MAXTOK][24], cb[MAXTOK][24], ct[MAXTOK][24];
+  if (!strcmp(SYSTEMS[si].sys, "arcade") || !strcmp(SYSTEMS[si].sys, "neogeo"))
+    snprintf(rom, sizeof rom, "%s", games[g].title);            /* (set names: the full title) */
+  else base_name(games[g].path, rom, sizeof rom);
+  int nb = tokenize(rom, 0, tb, MAXTOK), nt = tokenize(rom, 1, tt, MAXTOK);
+  const char *key = "";                                         /* the longest word, for the quick test */
+  for (int i = 0; i < nb; i++) if (strlen(tb[i]) > strlen(key)) key = tb[i];
+  if (strlen(key) < 3) key = "";
+  char line[600], best[600] = ""; float bs = 0;
+  while (nb && fgets(line, sizeof line, f)) {
+    if (*key && !strcasestr(line, key)) continue;
+    char *tab = strchr(line, '\t');
+    if (!tab) continue;
+    *tab = 0;
+    int ncb = tokenize(line, 0, cb, MAXTOK);
+    float j = overlap(tb, nb, cb, ncb, 1);
+    if (j >= 0.6f) {
+      int nct = tokenize(line, 1, ct, MAXTOK);
+      float s = j * 1000 + overlap(tt, nt, ct, nct, 0) * 50;
+      if (s > bs) { bs = s; *tab = '\t'; snprintf(best, sizeof best, "%s", line); }
+    }
+  }
+  fclose(f);
+  if (!*best) return gi_line;
+  char *fld[6] = {0}; int nf = 0;
+  for (char *q = best; q && nf < 6;) { fld[nf++] = q; q = strchr(q, '\t'); if (q) *q++ = 0; }
+  for (int i = 0; i < nf; i++) fld[i][strcspn(fld[i], "\r\n")] = 0;
+  if (nf > 4) {                                                 /* "Role-playing (RPG)" -> "Role-playing" */
+    char *br = strstr(fld[4], " (");
+    if (br) *br = 0;
+  }
+  const char *year = nf > 1 ? fld[1] : "", *maker = nf > 2 && *fld[2] ? fld[2] : nf > 3 ? fld[3] : "";
+  const char *genre = nf > 4 ? fld[4] : "";
+  int players = nf > 5 ? atoi(fld[5]) : 0;
+  char pl[24] = "";
+  if (players > 1) snprintf(pl, sizeof pl, "1\xE2\x80\x93%d players", players);
+  else if (players == 1) snprintf(pl, sizeof pl, "1 player");
+  const char *parts[4] = {year, maker, genre, pl};
+  for (int i = 0; i < 4; i++) {
+    if (!*parts[i]) continue;
+    size_t L = strlen(gi_line);
+    snprintf(gi_line + L, sizeof gi_line - L, "%s%s", L ? "  \xC2\xB7  " : "", parts[i]);
+  }
+  return gi_line;
+}
 static void unquote(char *v) {
   while (*v == ' ') memmove(v, v + 1, strlen(v));
   size_t L = strlen(v);
@@ -4688,7 +4750,7 @@ static void draw_game_menu(void) {
   fill(0, 0, LW, LH, 0, (int)(150 * a_gm));
   float sc = 0.94f + 0.06f * a_gm;
   int th = tw_n ? 78 + (tw_n + 1) * tw_step() + 58 : 160;
-  int w = (int)((gm_tweak ? 470 : 380) * sc), h = (int)((gm_confirm ? 290 : gm_tweak ? th : 100 + NGM * 50) * sc), x = (LW - w) / 2, y = (LH - h) / 2;
+  int w = (int)((gm_tweak ? 470 : 420) * sc), h = (int)((gm_confirm ? 290 : gm_tweak ? th : 100 + NGM * 50) * sc), x = (LW - w) / 2, y = (LH - h) / 2;
   g_alpha = (int)(255 * a_gm);
   shadow(x, y, w, h, 22, (int)(140 * a_gm));
   rrect(x, y, w, h, 22, C_CARD, (int)(255 * a_gm));
@@ -4709,7 +4771,12 @@ static void draw_game_menu(void) {
       text(fBody, ci[i], LW / 2, iy + i * 50 + 11, i == gm_csel ? (i ? 0xFFFFFF : C_ONRING) : i ? 0xE5484D : C_TEXT, 1);
   } else {
     text_fit(fTitle, games[gm_game].title, LW / 2, y + 20, C_TEXT, w - 40, 1);
-    text(fSmall, SYSTEMS[games[gm_game].sys].label, LW / 2, y + 48, C_MUTED, 1);
+    {   /* the system, and what the catalogue knows: year, maker, genre, players */
+      const char *gi = game_info(gm_game);
+      const System *sy = &SYSTEMS[games[gm_game].sys];
+      char sub[260]; snprintf(sub, sizeof sub, "%s%s%s", *gi ? sy->shortl : sy->label, *gi ? "  \xC2\xB7  " : "", gi);
+      text_fit(fSmall, sub, LW / 2, y + 48, C_MUTED, w - 40, 1);
+    }
     static const char *items[NGM] = {"Cheats", "Saves", "Emulator settings", "Play from the start", "Delete game"};
     a_gmy = ease(a_gmy, (float)gm_sel, 22);
     int iy = y + 78;
