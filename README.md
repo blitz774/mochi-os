@@ -300,6 +300,8 @@ File names are case-sensitive: use them exactly as written.
 | **G (tap)** | open the Mochi menu (the game pauses) |
 | **G (hold 1 s)** | Home, with the game waiting underneath: carry on, switch to another recent game (this one is saved first), or close it |
 | **Hold G + press R** | take a screenshot (see them in the Album). Works on Home too |
+| **Hold G + press L1** | quick save into slot 4 (not in kids mode) |
+| **Hold G + press L2** | quick load slot 4 (not in kids mode, not on DS, where G + L2 shows both screens) |
 | **Left stick** | works as the D-pad in NES, SNES, Game Boy, GBA, Sega, arcade and other 2D games |
 | **L3 + R3** (PlayStation) | analog mode on/off: the pad is a DualShock, and most games switch it themselves |
 | **POWER / VOLUME** | as above |

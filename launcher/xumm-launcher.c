@@ -7478,6 +7478,7 @@ static void ig_expect(int kind, int slot, int ms) {
   ig_wait_t0 = ig_slot_t[slot];
 }
 /* a slot save/load finished (ok: 1 done, 0 refused, -1 no answer) */
+static int ig_quick;                                 /* the save came from G + L1, not the menu */
 static void ig_slot_done(int ok) {
   int kind = ig_wait_kind, slot = ig_wait_slot;
   char m[64];
@@ -7485,7 +7486,11 @@ static void ig_slot_done(int ok) {
   if (kind == IG_SAVE) {
     ig_slots_scan();
     if (ok < 0) ok = ig_slot_t[slot] != ig_wait_t0;       /* no answer: did the file change? */
-    if (ok) { ig_say("Saved", 1); ig_refresh_until = now_ms() + 3000; }
+    if (ig_quick) {                                    /* (menu closed: a notice over the game) */
+      snprintf(m, sizeof m, "Saved to slot %d", slot + 1);
+      hud_show(ok ? HUD_OK : HUD_INFO, 0, ok ? m : "This game can't save here", 1600);
+      ig_quick = 0;
+    } else if (ok) { ig_say("Saved", 1); ig_refresh_until = now_ms() + 3000; }
     else ig_say("This game can't save here", 0);
   } else if (kind == IG_LOAD) {
     snprintf(m, sizeof m, "Loaded slot %d", slot + 1);
@@ -7771,6 +7776,26 @@ static int gwatch(int limit) {
         if (ev.type != EV_KEY) continue;
         if (ev.code == BTN_TR && ev.value == 1 && down && !fired && !ig_open) {     /* G + R */
           ra_cmd(s, "SCREENSHOT"); fired = 1;
+        }
+        /* quick save / load (not in kids mode): G + L1 saves to the last slot, G + L2 loads
+         * it (DS keeps G + L2 for its screens). Same commands as the menu's Save/Load. */
+        if (ev.value == 1 && down && !fired && !ig_open && ig_ovl_ok && !set_kids && !ig_nostate &&
+            (ev.code == BTN_TL || (ev.code == BTN_TL2 && !ig_isnds))) {
+          char c[64]; int q = NSLOT - 1;
+          fired = 1; dirty = 1;
+          ig_slots_scan();
+          if (ev.code == BTN_TL) {
+            if (ig_wait_kind < 0) {
+              snprintf(c, sizeof c, "MOCHI_SAVE_SLOT %d", q);
+              ra_cmd(s, c); ig_quick = 1; ig_expect(IG_SAVE, q, 2500);
+            }
+          } else if (!ig_slot_t[q]) {
+            snprintf(c, sizeof c, "Nothing in slot %d yet: G + L1 saves there", q + 1);
+            hud_show(HUD_INFO, 0, c, 2500);
+          } else {
+            snprintf(c, sizeof c, "MOCHI_LOAD_SLOT %d", q);
+            ra_cmd(s, c); ig_expect(IG_LOAD, q, 4000);
+          }
         }
         /* G + any other button is a chord for the emulator (DS: G + L2 = both screens),
          * not a menu tap or a hold */
