@@ -126,8 +126,9 @@ The licenses in this table are a summary; each repository's own license file is 
 
 ## Data and services
 
-- **Cheats:** [libretro-database](https://github.com/libretro/libretro-database) cheat files
-  (CC-BY-SA-4.0), built into the system.
+- **Cheats and game info:** [libretro-database](https://github.com/libretro/libretro-database)
+  cheat files and game catalogue (year, developer, publisher, genre, players), CC-BY-SA-4.0,
+  built into the system.
 - **Arcade game names:** FinalBurn Neo's own DAT file.
 - **Box art:** [libretro-thumbnails](https://github.com/libretro-thumbnails), downloaded by
   your console from GitHub when you ask for covers; not part of Mochi.
