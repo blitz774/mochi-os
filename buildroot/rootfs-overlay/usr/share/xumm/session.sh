@@ -32,6 +32,25 @@ perf() {
   for d in /sys/class/devfreq/*; do
     [ -d "$d" ] && echo $dgov > "$d/governor" 2>/dev/null
   done
+  # Heavy games (max) also get, for as long as they run:
+  # - huge pages: the Cortex-A35's small TLBs miss a lot on an emulator's big memory areas
+  #   (emulated RAM, recompiled code); 2 MB pages cover them with far fewer entries. Only
+  #   where memory is already free (defrag never: no compaction stalls), and khugepaged
+  #   leaves sparse areas alone (max_ptes_none 64: no memory bloat on 1 GB)
+  # - no deep CPU sleep between frames (PM QoS 0 us): waking a core from a deep idle state
+  #   costs time right when the next frame starts (a profile showed an N64 game at 92 %
+  #   with its emulator thread only 72-82 % busy). Cores still idle in WFI.
+  T=/sys/kernel/mm/transparent_hugepage
+  if [ "$1" = max ]; then
+    echo always > $T/enabled 2>/dev/null; echo never > $T/defrag 2>/dev/null
+    echo 64 > $T/khugepaged/max_ptes_none 2>/dev/null
+    if [ -c /dev/cpu_dma_latency ] && [ -z "$qos_held" ]; then
+      exec 9> /dev/cpu_dma_latency && printf '\000\000\000\000' >&9 && qos_held=1
+    fi
+  else
+    echo madvise > $T/enabled 2>/dev/null
+    [ -n "$qos_held" ] && { exec 9>&-; qos_held=; }
+  fi
 }
 
 # Save sets: after every play the game's in-game save (.srm) and resume point
