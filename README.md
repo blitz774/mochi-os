@@ -516,7 +516,8 @@ of the list. Mochi's defaults are right for nearly everyone, so most people neve
 | **Game covers** | download box art for all your games (Wi-Fi) |
 | **Achievements** | sign in to [RetroAchievements](https://retroachievements.org) (free account); *Hardcore* mode doubles points (no saves/cheats/slow-down) |
 | **Date & time** | time zone (summer time switches by itself), 12/24-hour clock, set the clock by hand |
-| **Kids mode / Daily play limit / Parent PIN / Lock settings** | see [Kids mode](#kids-mode-and-play-limits) |
+| **Kids mode / Daily play limit / Bedtime / Volume limit / Parent PIN / Lock settings** | see [Kids mode](#kids-mode-and-play-limits) |
+| **Update Mochi** | install a new version from a file on the card ([how](#updating-mochi-without-losing-saves)) |
 | **Controls** | every button and shortcut on one page |
 | **More settings** | the details below |
 | **About** | Mochi build, free space on each card, number of games, total play time |
