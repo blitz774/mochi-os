@@ -114,8 +114,6 @@ Being clear about this saves you time:
   short list of the emulator settings that matter (X → Emulator settings). Power users who
   want every option on screen will prefer a RetroArch-based system.
 - **Not made by or affiliated with MagicX.**
-- **Not a "fill the whole card" system yet.** The games area on the Mochi card is a fixed
-  **2 GB**. For a bigger library, put games on a [second card](#adding-games) (any size).
 
 ---
 
@@ -155,8 +153,9 @@ Tip: the first start creates the folders `games`, `bios` and `mochi` on the card
 
 There are three ways, and you can mix them:
 
-**A) Copy them onto the Mochi card** (PC card reader). Open the card on your computer (it shows
-up as `MAGICX`) and copy games into **`games/`**. You can make subfolders however you like; using
+**A) Copy them onto the Mochi card** (PC card reader). Open the card on your computer and copy
+games into **`games/`**: on the **`MOCHI GAMES`** drive (the big part of a card over 4 GB,
+made the first time the console starts), or on **`MAGICX`** (2 GB). You can make subfolders however you like; using
 the system's name helps Mochi with files that could belong to several systems (`.bin`, `.iso`,
 `.zip`), e.g. `games/psx/`, `games/arcade/`, `games/genesis/`.
 
@@ -301,6 +300,8 @@ File names are case-sensitive: use them exactly as written.
 | **G (tap)** | open the Mochi menu (the game pauses) |
 | **G (hold 1 s)** | Home, with the game waiting underneath: carry on, switch to another recent game (this one is saved first), or close it |
 | **Hold G + press R** | take a screenshot (see them in the Album). Works on Home too |
+| **Left stick** | works as the D-pad in NES, SNES, Game Boy, GBA, Sega, arcade and other 2D games |
+| **L3 + R3** (PlayStation) | analog mode on/off: the pad is a DualShock, and most games switch it themselves |
 | **POWER / VOLUME** | as above |
 
 ### In the Mochi in-game menu
@@ -528,7 +529,7 @@ of the list. Mochi's defaults are right for nearly everyone, so most people neve
 | **Show systems** | hide systems you don't play from Home and All games (their games stay on the card) |
 | **Top bar** | time and battery %, just one of them, or icons only |
 | **Confirm button** | which button confirms in Mochi's menus: *A* (right, like Nintendo) or *B* (bottom) |
-| **Rewind** | hold **L2** to go back in time in NES, SNES, Game Boy, GBA, Genesis and most other 2D systems |
+| **Rewind** | hold **L2** to go back in time, on every system except N64, PlayStation, PSP and DS (they use L2) |
 | **Start in last game** | switching on goes straight back into the last game (any button stays on Home) |
 | **Sleep** | *Light*: instant wake (default). *Deep* (beta): lowest drain, wakes a bit slower |
 | **Auto sleep** | Never / 5 / 10 / 15 / 30 minutes without a button press |
@@ -646,10 +647,18 @@ MAGICX (the Mochi card, 2 GB FAT32 partition)
     ├── logs/         logs for bug reports, speed.log (how fast each game ran)
     └── settings.txt, favorites.txt, recents.txt, playtime.log, wifi.conf, achievements.txt
 
+MOCHI GAMES (the rest of the Mochi card, exFAT; made on the first start of a card
+             bigger than about 4 GB, shows as a second drive on a computer)
+├── games/            your games (any subfolders; no 4 GB file limit here)
+└── music/            your songs
+
 second card (optional, FAT32 or exFAT, any size)
 ├── games/            more games
 └── mochi-backup/     automatic copy of saves and resume points
 ```
+
+Games and music on any of them show up together. Games you send from a phone (Add games) go
+to MOCHI GAMES when the card has it.
 
 `achievements.txt` holds only a sign-in token, never your password. `wifi.conf` holds your Wi-Fi
 passwords: don't share it.
@@ -686,11 +695,12 @@ match its version.
 
 **How much space is left?** Settings → About.
 
-**I flashed a 32 GB card and only see 2 GB.** That's normal for now: the Mochi card has a
-fixed 2 GB games area, and the rest of a bigger card is left unused (your computer shows only
-that 2 GB part). For a big library, put your games on a second microSD card (any size, FAT32
-or exFAT) in a folder called `games` and insert it in the console's other slot. Mochi shows
-the games from both cards together.
+**I flashed a 32 GB card and only see 2 GB.** Start the console with it once. On the first
+start Mochi turns the rest of the card into a second drive, **MOCHI GAMES** (exFAT), and says
+so on Home; after that your computer shows both drives. Put games in its `games` folder. (The
+2 GB **MAGICX** drive is the part the console starts from: its bootloader can only read FAT32.)
+If you'd rather keep the rest of the card untouched, create an empty file named
+`no-games-area` in the `mochi` folder before the first start.
 
 **How do I quit a game?** Hold **G**: Home appears over the game. Pick **Close game** (it saves), or tap G → Quit to Home.
 

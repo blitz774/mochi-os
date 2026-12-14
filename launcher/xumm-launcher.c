@@ -659,7 +659,8 @@ static int ra_l2_axis = 0;                 /* 1: L2 is SDL's left trigger (Retro
 static int sys_rewind(const char *k) {
   static const char *const RW[] = {"nes", "gb", "gbc", "sms", "gg", "sg1000", "pce", "ngp", "ngpc",
                                    "ws", "wsc", "a2600", "a7800", "lynx", "coleco", "md", "pokemini", "vb",
-                                   "gba", "snes"};   /* (these two: a rewind point every 2nd frame) */
+                                   "gba", "snes", "segacd", "s32x", "pcecd", "msx", "arcade", "neogeo"};
+  /* (not N64, PlayStation, PSP or DS: they use L2; nor DOS, PICO-8, Game & Watch) */
   for (size_t i = 0; i < sizeof RW / sizeof RW[0]; i++) if (!strcmp(k, RW[i])) return 1;
   return 0;
 }
@@ -845,6 +846,7 @@ static const char CORE_OPTS[] = "gpsp_drc = \"enabled\"\ngpsp_frameskip = \"auto
         "pcsx_rearmed_neon_enhancement_enable = \"disabled\"\npcsx_rearmed_dithering = \"disabled\"\n"
         /* PS1: GPU and sound each on their own core (4 cores; the emulator itself uses one) */
         "pcsx_rearmed_gpu_thread_rendering = \"enabled\"\npcsx_rearmed_spu_thread = \"enabled\"\n"
+        "pcsx_rearmed_analog_combo = \"l3+r3\"\n"   /* DualShock analog mode by hand (write_game_cfg) */
         "snes9x_2010_frameskip = \"auto\"\npicodrive_frameskip = \"auto\"\n"
         "ppsspp_cpu_core = \"JIT\"\nppsspp_internal_resolution = \"480x272\"\n"
         "ppsspp_frameskip = \"1\"\nppsspp_frameskiptype = \"Number of frames\"\n"
@@ -2783,7 +2785,7 @@ static void draw_settings(void) {
     [ST_LOOK] = "Sharp pixels, smooth, a handheld LCD grid, or old-TV scanlines.",
     [ST_ROT] = "Turn the game picture if a game shows sideways.",
     [ST_PERF] = "Auto: full speed for PSP, N64, DS, PS1, SNES and GBA, cool and quiet for the rest.",
-    [ST_REWIND] = "Hold L2 to go back in time (NES, SNES, Game Boy, GBA, Genesis and more).",
+    [ST_REWIND] = "Hold L2 to go back in time (every system except N64, PlayStation, PSP, DS).",
     [ST_ABSWAP] = "Which button confirms in Mochi's menus. Games are not changed.",
     [ST_RESUME] = "Switching on goes straight back into the last game (B stays on Home).",
     [ST_SLEEP] = "Light: screen off and game paused, wakes instantly.  Deep: lowest drain (beta).",
@@ -5102,11 +5104,21 @@ static void write_game_cfg(int sys) {
   int paced = !strcmp(k, "n64") || !strcmp(k, "psp") || !strcmp(k, "s32x") || !strcmp(k, "dos") ||
               !strcmp(k, "arcade");
   fprintf(f, "video_max_swapchain_images = \"%d\"\n", paced ? 3 : 2);
-  /* rewind (Settings): hold L2. Only for light systems that don't use L2, and only bound
+  /* the left stick works as the d-pad on systems that had no analog stick (it did nothing
+   * there before); systems with real sticks keep them as sticks */
+  int analog = !strcmp(k, "n64") || !strcmp(k, "ps1") || !strcmp(k, "psp") || !strcmp(k, "nds") ||
+               !strcmp(k, "dos");
+  fprintf(f, "input_player1_analog_dpad_mode = \"%d\"\n", analog ? 0 : 1);
+  /* PlayStation: a DualShock (517 = RETRO_DEVICE_SUBCLASS(ANALOG, 1)), not the original
+   * digital pad, so the sticks work in 3D games and DualShock-only games run at all. It
+   * starts in digital mode like the real one; games switch it, L3+R3 does by hand. */
+  if (!strcmp(k, "ps1")) fputs("input_libretro_device_p1 = \"517\"\n", f);
+  /* rewind (Settings): hold L2. On every system that doesn't use L2 itself, and only bound
    * for those games, so L2 keeps working normally everywhere else */
   if (set_rewind && sys_rewind(k) && (ra_l2_btn >= 0 || ra_l2_axis)) {
-    /* GBA/SNES states are bigger: a rewind point every 2nd frame keeps it light */
-    int every2 = !strcmp(k, "gba") || !strcmp(k, "snes");
+    /* bigger states: a rewind point every 2nd frame keeps it light */
+    int every2 = !strcmp(k, "gba") || !strcmp(k, "snes") || !strcmp(k, "s32x") || !strcmp(k, "segacd") ||
+                 !strcmp(k, "arcade") || !strcmp(k, "neogeo") || !strcmp(k, "pcecd") || !strcmp(k, "msx");
     fprintf(f, "rewind_enable = \"true\"\nrewind_granularity = \"%d\"\nrewind_buffer_size = \"41943040\"\n", every2 ? 2 : 1);
     if (ra_l2_btn >= 0) fprintf(f, "input_rewind_btn = \"%d\"\n", ra_l2_btn);
     else fputs("input_rewind_axis = \"+4\"\n", f);
@@ -5463,7 +5475,7 @@ static const struct { const char *k1, *k2, *what; } HELPROWS[] = {
   {"L", "R", "All games: switch system.  Music: previous / next song"},
   {"START", NULL, "All games: search by name"},
   {"SELECT", "START", "Hold 3 s on Home: Settings in kids mode"},
-  {"L2", "hold", "Rewind (if turned on; light systems only)"},
+  {"L2", "hold", "Rewind (if turned on; not N64, PS1, PSP, DS)"},
   {"L2", NULL, "DS: flip screens.  Right stick + R2: touch"},
 };
 #define NHELP (int)(sizeof HELPROWS / sizeof HELPROWS[0])
@@ -7917,7 +7929,8 @@ static int powerd(void) {
 /* --expand <disk>: the boot card's unused space becomes a games area. A Mochi card is
  * FAT32 (partition 1) + the system (partition 2, 0x83) and nothing after it; on a card
  * bigger than the image, partition 3 (exFAT, formatted by startup.sh) is added from the
- * next 4 MiB boundary after partition 2 to the end of the card. Nothing else is written.
+ * end of a 512 MiB system area (room for later, bigger systems) to the end of the card.
+ * Nothing else is written.
  * Exit: 0 = added and the kernel knows it, 3 = added but needs a restart to show up,
  * 2 = nothing to do (not a Mochi card, already used, or under 1 GiB free), 1 = error. */
 static unsigned rd32(const unsigned char *b) { return b[0] | b[1] << 8 | b[2] << 16 | (unsigned)b[3] << 24; }
@@ -7938,7 +7951,9 @@ static int expand_card(const char *disk) {
     fprintf(stderr, "expand: not a fresh Mochi card (types %02x %02x %02x %02x)\n", t1, t2, t3, t4);
     close(fd); return 2;
   }
-  unsigned long long total = bytes / 512, start = (s2 + n2 + 8191) / 8192 * 8192;
+  /* the system (partition 2) keeps room to grow to 512 MiB in later Mochi versions */
+  unsigned long long sysend = s2 + n2 > s2 + 1048576ULL ? s2 + n2 : s2 + 1048576ULL;
+  unsigned long long total = bytes / 512, start = (sysend + 8191) / 8192 * 8192;
   if (total > 0xFFFFFFFFULL) total = 0xFFFFFFFFULL;        /* the MBR's limit: 2 TiB */
   if (total <= start || total - start < 2097152ULL) {       /* under 1 GiB left */
     fprintf(stderr, "expand: %llu MiB free after the system: nothing to do\n", total > start ? (total - start) / 2048 : 0);
