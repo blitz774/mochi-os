@@ -24,6 +24,20 @@ PPSSPP_SA_CONF_OPTS = -DLIBRETRO=OFF -DFORCED_CPU=aarch64 \
 # ^ Buildroot's SDL2_ttf has no CMake target (SDL2_ttf::SDL2_ttf): PPSSPP then takes it
 #   through pkg-config (its menu font)
 
+# Speed: -O3 (Buildroot's -O2 replaced PPSSPP's own Release level) without
+# _FORTIFY_SOURCE's checks on every memcpy, plus profile-guided optimisation (PGO):
+#   MOCHI_PGO=generate  an instrumented build writes its profile to the card (mochi/pgo/ppsspp/);
+#                       copy that folder here as pgo/
+#   (otherwise)         built with the profile in pgo/ when there is one
+PPSSPP_SA_PGO = $(if $(filter generate,$(MOCHI_PGO)),\
+	-fprofile-generate=/media/sd1/mochi/pgo/ppsspp -fprofile-update=atomic -fprofile-prefix-path=$(PPSSPP_SA_DIR),\
+	$(if $(wildcard $(PPSSPP_SA_PKGDIR)/pgo/*.gcda),\
+	-fprofile-use=$(PPSSPP_SA_PKGDIR)/pgo -fprofile-partial-training -Wno-missing-profile -fprofile-prefix-path=$(PPSSPP_SA_DIR)))
+PPSSPP_SA_CONF_OPTS += \
+	-DCMAKE_C_FLAGS="$(filter-out -O2 -D_FORTIFY_SOURCE=%,$(TARGET_CFLAGS)) -O3 -U_FORTIFY_SOURCE $(PPSSPP_SA_PGO)" \
+	-DCMAKE_CXX_FLAGS="$(filter-out -O2 -D_FORTIFY_SOURCE=%,$(TARGET_CXXFLAGS)) -O3 -U_FORTIFY_SOURCE $(PPSSPP_SA_PGO)" \
+	-DCMAKE_EXE_LINKER_FLAGS="$(TARGET_LDFLAGS) $(PPSSPP_SA_PGO)"
+
 # KMS has no desktop to be "fullscreen desktop" on: a real fullscreen mode (as ROCKNIX's
 # 002-fullscreen-drm.patch does)
 define PPSSPP_SA_FULLSCREEN_KMS

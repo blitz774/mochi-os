@@ -14,6 +14,32 @@ LIBRETRO_CORES_CFLAGS = $(TARGET_CFLAGS) -Wno-error=incompatible-pointer-types \
 LIBRETRO_CORES_MAKE_ENV = $(TARGET_MAKE_ENV) CC="$(TARGET_CC)" CXX="$(TARGET_CXX)" \
 	AR="$(TARGET_AR)" CFLAGS="$(LIBRETRO_CORES_CFLAGS)" CXXFLAGS="$(TARGET_CXXFLAGS)"
 
+# Speed for the heavy cores (N64, PlayStation): -O3, without _FORTIFY_SOURCE's checks on
+# every memcpy, plus profile-guided optimisation (PGO):
+#   MOCHI_PGO=generate  an instrumented build: playing writes the profile to the card
+#                       (mochi/pgo/<core>/); copy that folder here as pgo/<core>/
+#   (otherwise)         built with the profile in pgo/<core>/ when there is one
+LIBRETRO_CORES_FAST_CFLAGS = $(filter-out -O2 -D_FORTIFY_SOURCE=%,$(LIBRETRO_CORES_CFLAGS)) -O3 -U_FORTIFY_SOURCE
+LIBRETRO_CORES_FAST_CXXFLAGS = $(filter-out -O2 -D_FORTIFY_SOURCE=%,$(TARGET_CXXFLAGS)) -O3 -U_FORTIFY_SOURCE
+# $(1) the core's directory name
+LIBRETRO_CORES_PGO = $(if $(filter generate,$(MOCHI_PGO)),\
+	-fprofile-generate=/media/sd1/mochi/pgo/$(1) -fprofile-update=atomic -fprofile-prefix-path=$(@D)/$(1),\
+	$(if $(wildcard $(LIBRETRO_CORES_PKGDIR)/pgo/$(1)/*.gcda),\
+	-fprofile-use=$(LIBRETRO_CORES_PKGDIR)/pgo/$(1) -fprofile-partial-training -Wno-missing-profile \
+	-fprofile-prefix-path=$(@D)/$(1)))
+# make doesn't see changed flags or a new profile: rebuild such a core from clean
+# $(1) core dir, $(2) make dir, $(3) makefile
+define LIBRETRO_CORES_RESTAMP
+	echo '$(MOCHI_PGO) $(LIBRETRO_CORES_FAST_CFLAGS) $(call LIBRETRO_CORES_PGO,$(1))' \
+		"$$(cat $(LIBRETRO_CORES_PKGDIR)/pgo/$(1)/*.gcda 2>/dev/null | md5sum)" > $(@D)/.$(1).flags.new
+	cmp -s $(@D)/.$(1).flags.new $(@D)/.$(1).flags || { \
+		$(MAKE) -C $(@D)/$(1)/$(2) -f $(3) platform=unix clean > /dev/null 2>&1 || true; \
+		mv $(@D)/.$(1).flags.new $(@D)/.$(1).flags; }
+endef
+LIBRETRO_CORES_HOT = CFLAGS="$(LIBRETRO_CORES_FAST_CFLAGS) $(call LIBRETRO_CORES_PGO,$(1)) $(2)" \
+	CXXFLAGS="$(LIBRETRO_CORES_FAST_CXXFLAGS) $(call LIBRETRO_CORES_PGO,$(1)) $(3)" \
+	LDFLAGS="$(TARGET_LDFLAGS) $(call LIBRETRO_CORES_PGO,$(1))"
+
 # $(1) dir name, $(2) GitHub owner/repo, $(3) make dir, $(4) makefile, $(5) extra make args,
 # $(6) extra environment for that core only (later assignments win, e.g. its own CFLAGS).
 # A core that fails to build is reported (cores-failed.txt) instead of stopping the others.
@@ -48,14 +74,16 @@ define LIBRETRO_CORES_BUILD_CMDS
 	# then "fast" = one step lighter for every game (games pinned to 1 go to 2)
 	grep -q mochi_countperop_v2 $(@D)/parallel-n64/mupen64plus-core/src/main/main.c || \
 		patch -d $(@D)/parallel-n64 -p1 < $(LIBRETRO_CORES_PKGDIR)/parallel-n64-countperop-2.diff
-	$(call LIBRETRO_CORES_ONE,parallel-n64,libretro/parallel-n64,.,Makefile,GLES=1 GL_LIB=-lGLESv2 WITH_DYNAREC=aarch64 HAVE_PARALLEL=0 HAVE_PARALLEL_RSP=0,CFLAGS="$(LIBRETRO_CORES_CFLAGS) -std=gnu17 -mno-outline-atomics" CXXFLAGS="$(TARGET_CXXFLAGS) -mno-outline-atomics")
+	$(call LIBRETRO_CORES_RESTAMP,parallel-n64,.,Makefile)
+	$(call LIBRETRO_CORES_ONE,parallel-n64,libretro/parallel-n64,.,Makefile,GLES=1 GL_LIB=-lGLESv2 WITH_DYNAREC=aarch64 HAVE_PARALLEL=0 HAVE_PARALLEL_RSP=0,$(call LIBRETRO_CORES_HOT,parallel-n64,-std=gnu17 -mno-outline-atomics,-mno-outline-atomics))
 	$(call LIBRETRO_CORES_ONE,beetle-vb,libretro/beetle-vb-libretro,.,Makefile,)
 	$(call LIBRETRO_CORES_ONE,pokemini,libretro/PokeMini,.,Makefile.libretro,)
 	$(call LIBRETRO_CORES_ONE,gw,libretro/gw-libretro,.,Makefile,)
 	# Sega (PicoDrive: Master System, Game Gear, SG-1000, Mega Drive, Mega-CD, 32X)
 	$(call LIBRETRO_CORES_ONE,picodrive,libretro/picodrive,.,Makefile.libretro,ARCH=aarch64)
 	# Sony
-	$(call LIBRETRO_CORES_ONE,pcsx_rearmed,libretro/pcsx_rearmed,.,Makefile.libretro,ARCH=arm64 DYNAREC=ari64)
+	$(call LIBRETRO_CORES_RESTAMP,pcsx_rearmed,.,Makefile.libretro)
+	$(call LIBRETRO_CORES_ONE,pcsx_rearmed,libretro/pcsx_rearmed,.,Makefile.libretro,ARCH=arm64 DYNAREC=ari64,$(call LIBRETRO_CORES_HOT,pcsx_rearmed,,))
 	# NEC, SNK, Bandai
 	$(call LIBRETRO_CORES_ONE,beetle-pce-fast,libretro/beetle-pce-fast-libretro,.,Makefile,)
 	$(call LIBRETRO_CORES_ONE,beetle-ngp,libretro/beetle-ngp-libretro,.,Makefile,)
