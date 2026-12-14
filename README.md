@@ -618,12 +618,15 @@ saves/screenshots, box covers, RetroAchievements, the clock. Nothing else is sen
 <img src="docs/screenshots/kids-home.png" width="320"> <img src="docs/screenshots/kids-timesup.png" width="320">
 
 1. Mark the games your child may play as **Favourites** (Y).
-2. Settings → **Kids mode** on. Optionally set a **Daily play limit** (30 min to 3 h).
+2. Settings → **Kids mode** on. Optionally set a **Daily play limit** (30 min to 3 h), a
+   **Bedtime** (7 pm to 10 pm: games close until 7 in the morning) and a **Volume limit**
+   (the loudest the console goes, for little ears and earbuds).
 3. Settings → **Lock settings** (or just leave Settings).
 
 In kids mode: only the favourites are shown, Settings are hidden, cheats, game options and
-favourite editing are off. With a daily limit, notices appear 5 and 1 minute before the end;
-then the game is **saved** and Home shows "That's all for today" until tomorrow.
+favourite editing are off. With a daily limit or bedtime, notices appear 5 and 1 minute
+before the end; then the game is **saved** and Home shows "That's all for today" (or "Time
+for bed") until games open again. Bedtime needs the clock to be set (Settings → Date & time).
 
 **Getting back into Settings:** on Home, **hold SELECT + START for 3 seconds**. If you set a
 **Parent PIN** (Settings → Parent PIN, 4 to 8 numbers), Mochi asks for it first.

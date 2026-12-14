@@ -483,6 +483,7 @@ static void hidden_save(void) {
  * playtime.log (appended by session.sh): "<end epoch>\t<seconds>\t<rom path>" per session;
  * /tmp/xumm-today has the same lines for this boot (used when the clock was never set). */
 static int set_kids, set_limit, set_sort;  /* settings (defined with the others below) */
+static int set_bed, set_volcap;
 static unsigned char fav[MAXG];
 static int nfav, today_secs, kids_filter;
 static int clock_ok(void) {
@@ -536,10 +537,22 @@ static void playtime_load(void) {
     fclose(f);
   }
 }
-static int limit_left(void) {          /* seconds left today in kids mode, -1 = no limit */
-  if (!set_kids || !set_limit) return -1;
-  int left = set_limit * 60 - today_secs;
-  return left > 0 ? left : 0;
+/* Kids mode, bedtime: from set_bed until 7:00 in the morning games are closed (needs the
+ * clock: never guessed). Seconds until bedtime, 0 = it is bedtime now, -1 = none. */
+#define WAKE_MIN (7 * 60)
+static int bed_left(void) {
+  if (!set_kids || !set_bed || !clock_ok()) return -1;
+  time_t t = time(NULL); struct tm tm; localtime_r(&t, &tm);
+  int now = tm.tm_hour * 3600 + tm.tm_min * 60 + tm.tm_sec, bed = set_bed * 60, wake = WAKE_MIN * 60;
+  if (bed > wake ? (now >= bed || now < wake) : (now >= bed && now < wake)) return 0;
+  return now < bed ? bed - now : bed + 86400 - now;
+}
+static int limit_left(void) {          /* seconds of play left in kids mode (daily limit, bedtime), -1 = no limit */
+  int left = -1;
+  if (set_kids && set_limit) { left = set_limit * 60 - today_secs; if (left < 0) left = 0; }
+  int bl = bed_left();
+  if (bl >= 0 && (left < 0 || bl < left)) left = bl;
+  return left;
 }
 static void fmt_duration(int secs, char *out, size_t n) {
   if (secs < 60) snprintf(out, n, "under a minute");
@@ -739,6 +752,11 @@ static void ra_save(void) {
 static int first_run;      /* no settings file yet -> welcome screens */
 static const int LIMITS[] = {0, 30, 60, 90, 120, 180};
 #define NLIMITS (int)(sizeof LIMITS / sizeof LIMITS[0])
+static const int BEDS[] = {0, 19 * 60, 19 * 60 + 30, 20 * 60, 20 * 60 + 30, 21 * 60, 21 * 60 + 30, 22 * 60};
+#define NBEDS (int)(sizeof BEDS / sizeof BEDS[0])
+static const int VOLCAPS[] = {0, 50, 60, 70, 80};   /* kids mode: the loudest the console goes */
+#define NVOLCAPS (int)(sizeof VOLCAPS / sizeof VOLCAPS[0])
+static int vol_effective(void) { return set_kids && set_volcap && set_volume > set_volcap ? set_volcap : set_volume; }
 static void settings_load(void) {
   FILE *f = fopen(DATA "/settings.txt", "r");
   char k[32]; int v;
@@ -749,6 +767,8 @@ static void settings_load(void) {
     else if (!strcmp(k, "sleep")) set_sleep = v != 0;
     else if (!strcmp(k, "kids")) set_kids = v != 0;
     else if (!strcmp(k, "limit")) set_limit = v >= 0 && v <= 600 ? v : 0;
+    else if (!strcmp(k, "bedtime")) { set_bed = 0; for (int i = 0; i < NBEDS; i++) if (BEDS[i] == v) set_bed = v; }
+    else if (!strcmp(k, "volcap")) { set_volcap = 0; for (int i = 0; i < NVOLCAPS; i++) if (VOLCAPS[i] == v) set_volcap = v; }
     else if (!strcmp(k, "art")) set_art = v != 0;
     else if (!strcmp(k, "h12")) set_h12 = v != 0;
     else if (!strcmp(k, "autosleep")) {
@@ -793,7 +813,7 @@ static void settings_save(void) {
           set_grot, set_scale, set_perf, set_sleep, set_kids, set_limit, set_art, set_h12, set_tz, set_asleep);
   fprintf(f, "look=%d\nstatus=%d\nsort=%d\nrewind=%d\nabswap=%d\nresume=%d\nmenumusic=%d\npin=%d\npinlen=%d\n",
           set_look, set_status, set_sort, set_rewind, set_abswap, set_resume, set_mmusic, set_pin, set_pinlen);
-  fprintf(f, "stickdz=%d\nsticksens=%d\n", set_sdz, set_ssens);
+  fprintf(f, "stickdz=%d\nsticksens=%d\nbedtime=%d\nvolcap=%d\n", set_sdz, set_ssens, set_bed, set_volcap);
   fclose(f);
   FILE *wf = fopen(DATA "/wallpaper.txt", "w");
   if (wf) { fprintf(wf, "%s\n", set_wall); fclose(wf); }
@@ -816,8 +836,8 @@ static void apply_brightness(void) {
 static void apply_volume(void) {
 #ifndef PREVIEW
   char cmd[128];
-  snprintf(cmd, sizeof cmd, "amixer -q sset Master %d%% 2>/dev/null || amixer -q sset DAC %d%% 2>/dev/null",
-           set_volume, set_volume);
+  int v = vol_effective();                         /* (kids mode: never above the cap) */
+  snprintf(cmd, sizeof cmd, "amixer -q sset Master %d%% 2>/dev/null || amixer -q sset DAC %d%% 2>/dev/null", v, v);
   if (system(cmd)) { /* no such mixer control: ignore */ }
 #endif
 }
@@ -2638,8 +2658,16 @@ static void draw_timesup(void) {
   disc(cx + 10, 142, 26, C_CARD, 255);
   icon_star(cx + 24.0f, 168, 6, C_RING, 255);
   icon_star(cx + 32.0f, 130, 4, C_RING, 190);
-  text(fBig, "That's all for today", cx, 222, C_TEXT, 1);
-  text(fBodyR, "Play time is used up. Games open again tomorrow.", cx, 262, C_MUTED, 1);
+  if (bed_left() == 0) {                           /* bedtime (Settings > Bedtime) */
+    struct tm wt = {0}; wt.tm_hour = WAKE_MIN / 60; wt.tm_min = WAKE_MIN % 60;
+    char w[16], l[96]; fmt_clock(&wt, w, sizeof w);
+    snprintf(l, sizeof l, "Games open again at %s in the morning.", w);
+    text(fBig, "Time for bed", cx, 222, C_TEXT, 1);
+    text(fBodyR, l, cx, 262, C_MUTED, 1);
+  } else {
+    text(fBig, "That's all for today", cx, 222, C_TEXT, 1);
+    text(fBodyR, "Play time is used up. Games open again tomorrow.", cx, 262, C_MUTED, 1);
+  }
   static const char *const kv[] = {"POWER", "Sleep"};
   hints(NULL, kv, 1);
 }
@@ -2784,11 +2812,13 @@ static char mochi_ver[16], upd_ver[16];          /* (Update Mochi, defined with 
 static void upd_find(void);
 enum { ST_BRIGHT, ST_VOL, ST_SOUND, ST_MUSIC, ST_THEME, ST_WALL, ST_STATUS, ST_WIFI, ST_ADD, ST_COVERS, ST_ACHIEV, ST_ART,
        ST_SORT, ST_HIDE, ST_SCALE, ST_LOOK, ST_ROT, ST_PERF, ST_REWIND, ST_ABSWAP, ST_RESUME, ST_SLEEP, ST_ASLEEP,
-       ST_TIME, ST_KIDS, ST_LIMIT, ST_PIN, ST_LOCK, ST_HELP, ST_RESET, ST_ABOUT, ST_MORE, ST_STICKS, ST_UPDATE, NSET };
+       ST_TIME, ST_KIDS, ST_LIMIT, ST_PIN, ST_LOCK, ST_HELP, ST_RESET, ST_ABOUT, ST_MORE, ST_STICKS, ST_UPDATE,
+       ST_BED, ST_VOLCAP, NSET };
 /* Settings shows the everyday things; "More settings" keeps the details out of the way
  * (the defaults are right for nearly everyone). */
 static const int SROWS_MAIN[] = {ST_BRIGHT, ST_VOL, ST_SOUND, ST_MUSIC, ST_THEME, ST_WALL, ST_WIFI, ST_ADD, ST_COVERS,
-                                 ST_ACHIEV, ST_TIME, ST_KIDS, ST_LIMIT, ST_PIN, ST_LOCK, ST_HELP, ST_STICKS, ST_MORE,
+                                 ST_ACHIEV, ST_TIME, ST_KIDS, ST_LIMIT, ST_BED, ST_VOLCAP, ST_PIN, ST_LOCK, ST_HELP,
+                                 ST_STICKS, ST_MORE,
                                  ST_UPDATE, ST_ABOUT};
 static const int SROWS_MORE[] = {ST_SCALE, ST_LOOK, ST_ROT, ST_PERF, ST_ART, ST_SORT, ST_HIDE, ST_STATUS,
                                  ST_ABSWAP, ST_REWIND, ST_RESUME, ST_SLEEP, ST_ASLEEP, ST_RESET};
@@ -2836,7 +2866,7 @@ static void draw_settings(void) {
     [ST_SLEEP] = "Sleep", [ST_ASLEEP] = "Auto sleep", [ST_TIME] = "Date & time", [ST_KIDS] = "Kids mode",
     [ST_LIMIT] = "Daily play limit", [ST_PIN] = "Parent PIN", [ST_LOCK] = "Lock settings",
     [ST_HELP] = "Controls", [ST_STICKS] = "Sticks", [ST_RESET] = "Reset", [ST_ABOUT] = "About", [ST_MORE] = "More settings",
-    [ST_UPDATE] = "Update Mochi"};
+    [ST_UPDATE] = "Update Mochi", [ST_BED] = "Bedtime", [ST_VOLCAP] = "Volume limit"};
   static const char *about[NSET] = {
     [ST_MUSIC] = "Plays your music softly on Home (put songs in a \"music\" folder on the card).",
     [ST_STATUS] = "What the top right of the screen shows.",
@@ -2863,7 +2893,9 @@ static void draw_settings(void) {
     [ST_HELP] = "Every button and shortcut, in one place.",
     [ST_RESET] = "Clear recently played or play time, or put every setting back.",
     [ST_MORE] = "Picture, buttons, sleep and other details. Mochi's defaults suit most people.",
-    [ST_UPDATE] = "Copy a mochi-update file to the card, then install it here. Games and saves stay."};
+    [ST_UPDATE] = "Copy a mochi-update file to the card, then install it here. Games and saves stay.",
+    [ST_BED] = "In kids mode, games close (saved) at this time until 7 in the morning.",
+    [ST_VOLCAP] = "In kids mode, the volume never goes above this. Kinder to ears with earbuds."};
   int vis = 6, first = ssel - 2;
   if (first > nrows - vis) first = nrows - vis;
   if (first < 0) first = 0;
@@ -2919,6 +2951,13 @@ static void draw_settings(void) {
       choice = v; break;
     case ST_LIMIT:
       if (set_limit) snprintf(v, sizeof v, "%d min", set_limit); else snprintf(v, sizeof v, "No limit");
+      choice = v; break;
+    case ST_BED:
+      if (set_bed) { struct tm bt = {0}; bt.tm_hour = set_bed / 60; bt.tm_min = set_bed % 60; fmt_clock(&bt, v, sizeof v); }
+      else snprintf(v, sizeof v, "Off");
+      choice = v; break;
+    case ST_VOLCAP:
+      if (set_volcap) snprintf(v, sizeof v, "%d %%", set_volcap); else snprintf(v, sizeof v, "Off");
       choice = v; break;
     case ST_LOCK: text(fSmall, "Hides Settings again", LW - 48, y + 15, C_MUTED, 2); break;
     case ST_WIFI: case ST_ADD: case ST_COVERS: case ST_ACHIEV: case ST_TIME: case ST_ABOUT:
@@ -5334,7 +5373,7 @@ static void write_game_cfg(int sys) {
 static void music_leave(void);
 /* the files session.sh starts a game from; 0 = it can't start (msg says why) */
 static int launch_write(int g, char *msg, size_t mn) {
-  if (timesup()) { snprintf(msg, mn, "That's all for today"); return 0; }
+  if (timesup()) { snprintf(msg, mn, "%s", bed_left() == 0 ? "Time for bed" : "That's all for today"); return 0; }
   char miss[80];
   if (!bios_ok(g, miss, sizeof miss)) {            /* say what's needed instead of a black screen */
     snprintf(msg, mn, "%s needs %s in the bios folder", SYSTEMS[games[g].sys].label, miss);
@@ -6312,7 +6351,13 @@ static void handle_key(int code) {
     switch (rows[ssel]) {
     case ST_MORE: if (a) { set_page = 1; ssel = 0; a_sy = 0; a_sscroll = 0; } break;
     case ST_BRIGHT: if (d) { set_bright = SDL_clamp(set_bright + d * 10, 10, 100); apply_brightness(); } break;
-    case ST_VOL: if (d) { set_volume = SDL_clamp(set_volume + d * 10, 0, 100); apply_volume(); } break;
+    case ST_VOL:
+      if (d) {
+        set_volume = SDL_clamp(set_volume + d * 10, 0, 100);
+        if (set_kids && set_volcap && set_volume > set_volcap) set_volume = set_volcap;
+        apply_volume();
+      }
+      break;
     case ST_SOUND:
       if (da) { set_sound = !set_sound; if (set_sound) play(S_TOGGLE_ON); sfx_done = 1; }
       break;
@@ -6340,6 +6385,21 @@ static void handle_key(int code) {
         int k = 0;
         while (k < NLIMITS && LIMITS[k] != set_limit) k++;
         set_limit = LIMITS[((k < NLIMITS ? k : 0) + d + NLIMITS) % NLIMITS];
+      }
+      break;
+    case ST_BED:
+      if (d) {
+        int k = 0;
+        while (k < NBEDS && BEDS[k] != set_bed) k++;
+        set_bed = BEDS[((k < NBEDS ? k : 0) + d + NBEDS) % NBEDS];
+      }
+      break;
+    case ST_VOLCAP:
+      if (d) {
+        int k = 0;
+        while (k < NVOLCAPS && VOLCAPS[k] != set_volcap) k++;
+        set_volcap = VOLCAPS[((k < NVOLCAPS ? k : 0) + d + NVOLCAPS) % NVOLCAPS];
+        apply_volume();                                /* (heard straight away in kids mode) */
       }
       break;
     case ST_LOCK: if (a) { unlocked = 0; screen = HOME; hrow = 0; bsel = 0; } break;
@@ -8041,6 +8101,7 @@ static void go_poweroff(int s) {
 static void volume_step(int s, int d) {
   settings_load();
   set_volume = SDL_clamp(set_volume + d * 5, 0, 100);
+  if (set_kids && set_volcap && set_volume > set_volcap) set_volume = set_volcap;   /* the kids' cap */
   apply_volume();
   settings_save();
   game_notice(s, "vol", set_volume, "");           /* in a game: the volume pill */
