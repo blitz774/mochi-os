@@ -2449,7 +2449,7 @@ static void covers_start(int force) {
 
 /* ---------------------------------------------------------------- screens */
 enum { HOME, ALL, POWER, SETTINGS, CHEATS, WELCOME, WIFI, KEYB, COVERS, GAMEMENU, SAVES, ACHIEV, WEB, CLOCK, ABOUT, ALBUM,
-       HIDE, HELP, RESETP, MUSIC, STICKS };
+       HIDE, HELP, RESETP, MUSIC, STICKS, UPDATE };
 static int screen = HOME, hsel, hrow, bsel, asel, afilter, psel, ssel, unlocked, wpage;
 /* Settings is on Home unless kids mode is on (then: hold SELECT+START for 3 s) */
 #define SETTINGS_SHOWN (unlocked || !set_kids)
@@ -2718,13 +2718,16 @@ static void draw_power(void) {
 }
 
 static const char *wifi_status_text(void);
+static char mochi_ver[16], upd_ver[16];          /* (Update Mochi, defined with About) */
+static void upd_find(void);
 enum { ST_BRIGHT, ST_VOL, ST_SOUND, ST_MUSIC, ST_THEME, ST_WALL, ST_STATUS, ST_WIFI, ST_ADD, ST_COVERS, ST_ACHIEV, ST_ART,
        ST_SORT, ST_HIDE, ST_SCALE, ST_LOOK, ST_ROT, ST_PERF, ST_REWIND, ST_ABSWAP, ST_RESUME, ST_SLEEP, ST_ASLEEP,
-       ST_TIME, ST_KIDS, ST_LIMIT, ST_PIN, ST_LOCK, ST_HELP, ST_RESET, ST_ABOUT, ST_MORE, ST_STICKS, NSET };
+       ST_TIME, ST_KIDS, ST_LIMIT, ST_PIN, ST_LOCK, ST_HELP, ST_RESET, ST_ABOUT, ST_MORE, ST_STICKS, ST_UPDATE, NSET };
 /* Settings shows the everyday things; "More settings" keeps the details out of the way
  * (the defaults are right for nearly everyone). */
 static const int SROWS_MAIN[] = {ST_BRIGHT, ST_VOL, ST_SOUND, ST_MUSIC, ST_THEME, ST_WALL, ST_WIFI, ST_ADD, ST_COVERS,
-                                 ST_ACHIEV, ST_TIME, ST_KIDS, ST_LIMIT, ST_PIN, ST_LOCK, ST_HELP, ST_STICKS, ST_MORE, ST_ABOUT};
+                                 ST_ACHIEV, ST_TIME, ST_KIDS, ST_LIMIT, ST_PIN, ST_LOCK, ST_HELP, ST_STICKS, ST_MORE,
+                                 ST_UPDATE, ST_ABOUT};
 static const int SROWS_MORE[] = {ST_SCALE, ST_LOOK, ST_ROT, ST_PERF, ST_ART, ST_SORT, ST_HIDE, ST_STATUS,
                                  ST_ABSWAP, ST_REWIND, ST_RESUME, ST_SLEEP, ST_ASLEEP, ST_RESET};
 static int set_page;                                   /* 0 Settings, 1 More settings */
@@ -2770,7 +2773,8 @@ static void draw_settings(void) {
     [ST_REWIND] = "Rewind", [ST_ABSWAP] = "Confirm button", [ST_RESUME] = "Start in last game",
     [ST_SLEEP] = "Sleep", [ST_ASLEEP] = "Auto sleep", [ST_TIME] = "Date & time", [ST_KIDS] = "Kids mode",
     [ST_LIMIT] = "Daily play limit", [ST_PIN] = "Parent PIN", [ST_LOCK] = "Lock settings",
-    [ST_HELP] = "Controls", [ST_STICKS] = "Sticks", [ST_RESET] = "Reset", [ST_ABOUT] = "About", [ST_MORE] = "More settings"};
+    [ST_HELP] = "Controls", [ST_STICKS] = "Sticks", [ST_RESET] = "Reset", [ST_ABOUT] = "About", [ST_MORE] = "More settings",
+    [ST_UPDATE] = "Update Mochi"};
   static const char *about[NSET] = {
     [ST_MUSIC] = "Plays your music softly on Home (put songs in a \"music\" folder on the card).",
     [ST_STATUS] = "What the top right of the screen shows.",
@@ -2796,7 +2800,8 @@ static void draw_settings(void) {
     [ST_PIN] = "In kids mode, Settings only open with this PIN (after holding SELECT+START).",
     [ST_HELP] = "Every button and shortcut, in one place.",
     [ST_RESET] = "Clear recently played or play time, or put every setting back.",
-    [ST_MORE] = "Picture, buttons, sleep and other details. Mochi's defaults suit most people."};
+    [ST_MORE] = "Picture, buttons, sleep and other details. Mochi's defaults suit most people.",
+    [ST_UPDATE] = "Copy a mochi-update file to the card, then install it here. Games and saves stay."};
   int vis = 6, first = ssel - 2;
   if (first > nrows - vis) first = nrows - vis;
   if (first < 0) first = 0;
@@ -2855,9 +2860,14 @@ static void draw_settings(void) {
       choice = v; break;
     case ST_LOCK: text(fSmall, "Hides Settings again", LW - 48, y + 15, C_MUTED, 2); break;
     case ST_WIFI: case ST_ADD: case ST_COVERS: case ST_ACHIEV: case ST_TIME: case ST_ABOUT:
-    case ST_HIDE: case ST_PIN: case ST_HELP: case ST_RESET: case ST_MORE: case ST_STICKS: {   /* opens a page: status + chevron */
+    case ST_HIDE: case ST_PIN: case ST_HELP: case ST_RESET: case ST_MORE: case ST_STICKS: case ST_UPDATE: {   /* opens a page: status + chevron */
       v[0] = 0;
-      if (i == ST_HIDE) {
+      if (i == ST_UPDATE) {                            /* (the cards are looked at every 5 s) */
+        static Uint32 scan_at;
+        if (!scan_at || now_ms() - scan_at > 5000) { upd_find(); scan_at = now_ms() ? now_ms() : 1; }
+        if (*upd_ver) snprintf(v, sizeof v, "%s ready to install", upd_ver);
+        else snprintf(v, sizeof v, "%s, up to date", mochi_ver);
+      } else if (i == ST_HIDE) {
         int h = 0; for (int k = 0; k < NSYS; k++) h += sys_hidden[k];
         if (h) snprintf(v, sizeof v, "%d hidden", h); else snprintf(v, sizeof v, "All");
       } else if (i == ST_PIN) snprintf(v, sizeof v, "%s", set_pin >= 0 ? "On" : "Off");
@@ -2908,7 +2918,7 @@ static void draw_settings(void) {
   static const char *const kvo[] = {"A", "Open", "B", "Back"};
   hints(NULL, cur == ST_LOCK ? kvl : cur == ST_WIFI || cur == ST_ADD || cur == ST_COVERS || cur == ST_ACHIEV ||
              cur == ST_TIME || cur == ST_ABOUT || cur == ST_HIDE || cur == ST_PIN || cur == ST_HELP ||
-             cur == ST_RESET || cur == ST_MORE ? kvo : kv, 2);
+             cur == ST_RESET || cur == ST_MORE || cur == ST_UPDATE ? kvo : kv, 2);
 }
 
 /* Date & time: the time zone (with its summer-time rule), 12/24-hour clock, and setting the
@@ -3078,12 +3088,141 @@ static void build_date(char *out, size_t n) {          /* __DATE__ "Dec  6 2026"
   for (int i = 0; i < 12; i++) if (!strncmp(ab + 3 * i, d, 3)) m = i;
   snprintf(out, n, "%d %s %s", atoi(d + 4), MONTHS[m], d + 7);
 }
+/* Settings > Update Mochi: a mochi-update-<version>.tar copied to the top folder of any card
+ * (MOCHI GAMES, MAGICX, a second card) or into mochi/ is offered when it is newer than this
+ * system. update.sh checks it, writes it beside the running system and switches; Mochi then
+ * restarts into it. Games, saves and settings are never touched. */
+static char mochi_ver[16] = "0", upd_path[600], upd_ver[16], upd_msg[160];
+static int upd_state, upd_pct;               /* state: 0 offer, 1 running, 2 done, 3 failed */
+static pid_t upd_pid;
+static Uint32 upd_done_at;
+static void ver_load(void) {
+#ifdef PREVIEW
+  snprintf(mochi_ver, sizeof mochi_ver, "1.0.1");
+#else
+  FILE *f = fopen("/etc/mochi-version", "r");
+  if (f) { if (fscanf(f, "%15s", mochi_ver) != 1) snprintf(mochi_ver, sizeof mochi_ver, "0"); fclose(f); }
+#endif
+}
+static int ver_cmp(const char *a, const char *b) {     /* 1.0.10 > 1.0.9 */
+  for (int i = 0; i < 6; i++) {
+    char *ea, *eb;
+    long x = strtol(a, &ea, 10), y = strtol(b, &eb, 10);
+    if (x != y) return x < y ? -1 : 1;
+    a = *ea == '.' ? ea + 1 : ea; b = *eb == '.' ? eb + 1 : eb;
+    if (!*a && !*b) break;
+  }
+  return 0;
+}
+static int upd_peek(const char *path, char *ver, size_t n) {   /* update.txt is the tar's first file */
+  FILE *f = fopen(path, "rb");
+  if (!f) return 0;
+  char h[513] = {0}, body[512];
+  int ok = fread(h, 1, 512, f) == 512 && !strncmp(h, "update.txt", 11);
+  long sz = ok ? strtol(h + 124, NULL, 8) : 0;
+  ok = ok && sz > 0 && sz < (long)sizeof body && fread(body, 1, (size_t)sz, f) == (size_t)sz;
+  if (ok) {
+    body[sz] = 0;
+    char v[16];
+    ok = sscanf(body, "version %15s", v) == 1;
+    if (ok) snprintf(ver, n, "%s", v);
+  }
+  fclose(f);
+  return ok;
+}
+static void upd_find(void) {
+#ifdef PREVIEW
+  static const char *const dirs[] = {DATA "/.."};
+#else
+  static const char *const dirs[] = {"/media/sd3", "/media/sd1", "/media/sd2", DATA};
+#endif
+  if (upd_state == 1) return;
+  upd_path[0] = upd_ver[0] = 0;
+  for (size_t d = 0; d < sizeof dirs / sizeof dirs[0]; d++) {
+    DIR *dp = opendir(dirs[d]);
+    struct dirent *e;
+    while (dp && (e = readdir(dp))) {
+      size_t L = strlen(e->d_name);
+      if (L < 17 || strncasecmp(e->d_name, "mochi-update", 12) || strcasecmp(e->d_name + L - 4, ".tar")) continue;
+      char p[600], v[16];
+      snprintf(p, sizeof p, "%s/%s", dirs[d], e->d_name);
+      if (upd_peek(p, v, sizeof v) && ver_cmp(v, mochi_ver) > 0 && (!*upd_ver || ver_cmp(v, upd_ver) > 0)) {
+        snprintf(upd_path, sizeof upd_path, "%s", p); snprintf(upd_ver, sizeof upd_ver, "%s", v);
+      }
+    }
+    if (dp) closedir(dp);
+  }
+}
+static void upd_start(void) {
+  unlink("/tmp/xumm-update-status");
+  upd_state = 1; upd_pct = 0; snprintf(upd_msg, sizeof upd_msg, "Starting");
+#ifdef PREVIEW
+  upd_pct = 40; snprintf(upd_msg, sizeof upd_msg, "Writing the new system");   /* (screenshots) */
+#else
+  pid_t p = fork();
+  if (p == 0) { execl("/bin/sh", "sh", "/usr/share/xumm/update.sh", upd_path, (char *)NULL); _exit(127); }
+  upd_pid = p;
+  if (p < 0) { upd_state = 3; snprintf(upd_msg, sizeof upd_msg, "Couldn't start the update"); }
+#endif
+}
+static void upd_poll(void) {
+  if (upd_state != 1) return;
+  FILE *f = fopen("/tmp/xumm-update-status", "r");
+  char l[200];
+  if (f) {
+    if (fgets(l, sizeof l, f)) {
+      char *m = strchr(l, '|');
+      upd_pct = atoi(l);
+      if (m) { m[strcspn(m, "\r\n")] = 0; snprintf(upd_msg, sizeof upd_msg, "%s", m + 1); }
+    }
+    fclose(f);
+  }
+  int st = 0;
+  if (upd_pid > 0 && waitpid(upd_pid, &st, WNOHANG) == upd_pid) {
+    upd_pid = 0;
+    upd_state = WIFEXITED(st) && WEXITSTATUS(st) == 0 ? 2 : 3;
+    if (upd_state == 3 && upd_pct >= 0) snprintf(upd_msg, sizeof upd_msg, "The update stopped. Nothing was changed.");
+    if (upd_state == 2) upd_done_at = now_ms() ? now_ms() : 1;
+  }
+}
+static void draw_update(void) {
+  topbar("Update Mochi");
+  rrect(24, 60, LW - 48, 250, 18, C_CARD, T_LIGHT ? 255 : 220);
+  char t[200];
+  if (upd_state == 0) {
+    snprintf(t, sizeof t, "Mochi %s is ready to install", upd_ver);
+    text_fit(fTitle, t, 44, 80, C_TEXT, LW - 88, 0);
+    snprintf(t, sizeof t, "This console has %s. The update file is on the card.", mochi_ver);
+    text_fit(fBody, t, 44, 122, C_MUTED, LW - 88, 0);
+    text_fit(fBody, "Your games, saves and settings stay as they are.", 44, 160, C_TEXT, LW - 88, 0);
+    text_fit(fBody, "It takes about a minute, then Mochi restarts.", 44, 188, C_TEXT, LW - 88, 0);
+    text_fit(fBody, "Keep the console charged and switched on meanwhile.", 44, 216, C_TEXT, LW - 88, 0);
+    text_fit(fSmall, "If anything goes wrong, nothing is switched: the console stays as it is.", 44, 262, C_MUTED, LW - 88, 0);
+    static const char *const kv[] = {"A", "Update", "B", "Not now"};
+    hints(NULL, kv, 2);
+    return;
+  }
+  const char *head = upd_state == 1 ? "Updating\xE2\x80\xA6" : upd_state == 2 ? "Updated" : "Update didn't finish";
+  text(fTitle, head, 44, 80, upd_state == 3 ? 0xE5484D : C_TEXT, 0);
+  text_fit(fBody, upd_msg, 44, 122, C_MUTED, LW - 88, 0);
+  int bw = LW - 88, pct = upd_state == 2 ? 100 : upd_pct < 0 ? 0 : upd_pct;
+  rrect(44, 170, bw, 12, 6, C_TEXT, 40);
+  if (pct > 0) rrect(44, 170, pct * bw / 100 < 12 ? 12 : pct * bw / 100, 12, 6, upd_state == 3 ? 0xE5484D : C_RING, 255);
+  if (upd_state == 1) text_fit(fBody, "Please don't switch the console off.", 44, 210, C_TEXT, LW - 88, 0);
+  else if (upd_state == 2) text_fit(fBody, "Restarting into the new version\xE2\x80\xA6", 44, 210, C_TEXT, LW - 88, 0);
+  else {
+    text_fit(fBody, "Your games and saves are fine. Mochi is as it was.", 44, 210, C_TEXT, LW - 88, 0);
+    text_fit(fSmall, "Details for a bug report: mochi/logs/update.log", 44, 262, C_MUTED, LW - 88, 0);
+    static const char *const kb[] = {"B", "Back"};
+    hints(NULL, kb, 1);
+  }
+}
 static void draw_about(void) {
   topbar("About");
   rrect(24, 54, LW - 48, 116, 18, C_CARD, T_LIGHT ? 255 : 220);
   text(fHuge, "Mochi", 44, 66, C_TEXT, 0);
   char bd[48], t[160]; build_date(bd, sizeof bd);
-  snprintf(t, sizeof t, "Built %s", bd);
+  snprintf(t, sizeof t, "Version %s  \xC2\xB7  built %s", mochi_ver, bd);
   text(fBody, t, 44, 112, C_TEXT, 0);
   text(fSmall, "For the MagicX XU Mini M", 44, 138, C_MUTED, 0);
   int y = 186;
@@ -6144,6 +6283,13 @@ static void handle_key(int code) {
     case ST_ART: if (da) set_art = !set_art; break;
     case ST_TIME: if (a) { ck_sel = 0; ck_edit = 0; screen = CLOCK; } break;
     case ST_ABOUT: if (a) screen = ABOUT; break;
+    case ST_UPDATE:
+      if (a) {
+        upd_find();
+        if (*upd_ver) { upd_state = 0; screen = UPDATE; }
+        else toast("Copy a mochi-update file from the Mochi releases page to the card first");
+      }
+      break;
     case ST_MUSIC:
       if (da) { set_mmusic = !set_mmusic; play(set_mmusic ? S_TOGGLE_ON : S_TOGGLE_OFF); sfx_done = 1; music_home_auto(); }
       break;
@@ -6281,6 +6427,11 @@ static void handle_key(int code) {
       toast("Done. Your previous save is kept as an earlier save");
       play(S_TOGGLE_ON); sfx_done = 1;
     } else if (a) { play(S_BUMP); sfx_done = 1; }
+  } else if (screen == UPDATE) {                     /* while it runs, nothing interrupts it */
+    if (upd_state == 0) {
+      if (a) { upd_start(); play(S_SELECT); sfx_done = 1; }
+      else if (b) screen = SETTINGS;
+    } else if (upd_state == 3 && b) { upd_state = 0; screen = SETTINGS; }
   } else if (screen == ABOUT) {
     if (b) screen = SETTINGS;
   } else if (screen == CLOCK) {
@@ -7951,8 +8102,10 @@ static int expand_card(const char *disk) {
     fprintf(stderr, "expand: not a fresh Mochi card (types %02x %02x %02x %02x)\n", t1, t2, t3, t4);
     close(fd); return 2;
   }
-  /* the system (partition 2) keeps room to grow to 512 MiB in later Mochi versions */
-  unsigned long long sysend = s2 + n2 > s2 + 1048576ULL ? s2 + n2 : s2 + 1048576ULL;
+  /* the system area (512 MiB from the end of partition 1: two 256 MiB slots, so an update
+   * can be written beside the running system, see --slots) stays free */
+  unsigned long long base = (s1 + n1 + 2047) / 2048 * 2048;
+  unsigned long long sysend = s2 + n2 > base + 1048576ULL ? s2 + n2 : base + 1048576ULL;
   unsigned long long total = bytes / 512, start = (sysend + 8191) / 8192 * 8192;
   if (total > 0xFFFFFFFFULL) total = 0xFFFFFFFFULL;        /* the MBR's limit: 2 TiB */
   if (total <= start || total - start < 2097152ULL) {       /* under 1 GiB left */
@@ -7976,6 +8129,57 @@ static int expand_card(const char *disk) {
   if (r) perror("expand: tell the kernel (a restart will)");
   close(fd);
   return r;
+}
+/* Updates (update.sh): the system area after partition 1 holds two 256 MiB slots, A and B.
+ * Partition 2 is whichever the running system is in; an update is written to the other one,
+ * checked, and partition 2 is then pointed at it (--slot-set), so the running system is
+ * never overwritten.
+ * --slots <disk>: prints "<p2 start> <p2 sectors> <slot A> <slot B> <limit>" (sectors),
+ *   limit = where the next partition (the games area) or the card ends
+ * --slot-set <disk> <start> <sectors>: partition 2 = that slot (A or B only, inside the
+ *   limit, nothing else on the card touched). Exit 0 = done. */
+#define SLOT_SECTORS 524288ULL                         /* 256 MiB */
+static int slot_read(const char *disk, int fd, unsigned char *mbr, unsigned long long *a,
+                     unsigned long long *limit) {
+  unsigned long long bytes = 0; struct stat fst;
+  if (ioctl(fd, BLKGETSIZE64, &bytes) && !fstat(fd, &fst) && S_ISREG(fst.st_mode)) bytes = (unsigned long long)fst.st_size;
+  if (pread(fd, mbr, 512, 0) != 512 || !bytes || mbr[510] != 0x55 || mbr[511] != 0xAA) {
+    fprintf(stderr, "slots: %s: no partition table\n", disk); return 0;
+  }
+  unsigned char *e = mbr + 446;
+  if (!(e[4] == 0x0B || e[4] == 0x0C) || e[16 + 4] != 0x83) { fprintf(stderr, "slots: not a Mochi card\n"); return 0; }
+  *a = (rd32(e + 8) + rd32(e + 12) + 2047ULL) / 2048 * 2048;
+  *limit = bytes / 512;
+  for (int i = 2; i < 4; i++)                          /* the games area (or anything else) */
+    if (e[16 * i + 4] && rd32(e + 16 * i + 8) >= *a && rd32(e + 16 * i + 8) < *limit) *limit = rd32(e + 16 * i + 8);
+  return 1;
+}
+static int slots_print(const char *disk) {
+  int fd = open(disk, O_RDONLY);
+  if (fd < 0) { perror("slots: open"); return 1; }
+  unsigned char mbr[512]; unsigned long long a, limit;
+  int ok = slot_read(disk, fd, mbr, &a, &limit);
+  close(fd);
+  if (!ok) return 1;
+  printf("%u %u %llu %llu %llu\n", rd32(mbr + 446 + 16 + 8), rd32(mbr + 446 + 16 + 12), a, a + SLOT_SECTORS, limit);
+  return 0;
+}
+static int slot_set(const char *disk, const char *st, const char *nst) {
+  int fd = open(disk, O_RDWR | O_SYNC);
+  if (fd < 0) { perror("slot-set: open"); return 1; }
+  unsigned char mbr[512]; unsigned long long a, limit;
+  unsigned long long start = strtoull(st, NULL, 10), n = strtoull(nst, NULL, 10);
+  if (!slot_read(disk, fd, mbr, &a, &limit) || (start != a && start != a + SLOT_SECTORS) ||
+      !n || n > SLOT_SECTORS || start + n > limit) {
+    fprintf(stderr, "slot-set: refused (%llu + %llu, slots %llu / %llu, limit %llu)\n", start, n, a, a + SLOT_SECTORS, limit);
+    close(fd); return 1;
+  }
+  wr32(mbr + 446 + 16 + 8, (unsigned)start); wr32(mbr + 446 + 16 + 12, (unsigned)n);
+  int ok = pwrite(fd, mbr, 512, 0) == 512 && !fsync(fd);
+  close(fd);
+  if (!ok) { perror("slot-set: write"); return 1; }
+  fprintf(stderr, "slot-set: partition 2 = sector %llu, %llu sectors\n", start, n);
+  return 0;
 }
 #include "webd.c"
 static TTF_Font *font(const char *inter, const char *fallback, int size) {
@@ -8057,6 +8261,8 @@ int main(int argc, char **argv) {
     return gwatch_sa(argc > 2 ? atoi(argv[2]) : -1);
   }
   if (argc > 2 && !strcmp(argv[1], "--expand")) return expand_card(argv[2]);
+  if (argc > 2 && !strcmp(argv[1], "--slots")) return slots_print(argv[2]);
+  if (argc > 4 && !strcmp(argv[1], "--slot-set")) return slot_set(argv[2], argv[3], argv[4]);
   if (argc > 1 && !strcmp(argv[1], "--powerd")) { setvbuf(stderr, NULL, _IOLBF, 0); return powerd(); }
   if (argc > 2 && !strcmp(argv[1], "--webd")) { setvbuf(stderr, NULL, _IOLBF, 0); return webd(argv[2]); }
   if (argc > 2 && !strcmp(argv[1], "--launch")) {   /* Home over a game picked another one */
@@ -8129,7 +8335,7 @@ int main(int argc, char **argv) {
     }
   }
   settings_load(); theme(); apply_brightness(); apply_volume();
-  ra_load();
+  ra_load(); ver_load();
   scan(GAMES1, 0); scan(GAMES2, 0); scan(GAMES3, 0);
   favs_load(); playtime_load(); hidden_load();
   build_order();
@@ -8220,7 +8426,8 @@ int main(int argc, char **argv) {
     }
     {   /* long jobs without button presses: tell powerd not to auto-sleep meanwhile */
       static int awake_flag = -1;
-      int want = (screen == WEB && web_pid > 0) || SDL_AtomicGet(&cov_busy) || SDL_AtomicGet(&ra_busy);
+      int want = (screen == WEB && web_pid > 0) || SDL_AtomicGet(&cov_busy) || SDL_AtomicGet(&ra_busy) ||
+                 upd_state == 1;
       if (want != awake_flag) {
         if (want) { FILE *f = fopen("/tmp/xumm-keepawake", "w"); if (f) fclose(f); }
         else unlink("/tmp/xumm-keepawake");          /* (also clears one left by a crash) */
@@ -8344,6 +8551,16 @@ int main(int argc, char **argv) {
     if (screen == ACHIEV) draw_achievements();
     if (screen == CLOCK) draw_clock();
     if (screen == ABOUT) draw_about();
+    if (screen == UPDATE) {
+      upd_poll();
+      draw_update();
+      if (upd_state == 2 && upd_done_at && now_ms() - upd_done_at > 2500) {   /* into the new system */
+        FILE *f = fopen("/tmp/xumm-action", "w");
+        if (f) { fputs("reboot\n", f); fclose(f); }
+        upd_done_at = 0;
+        quit_reason = 2;
+      }
+    }
     if (screen == ALBUM) draw_album();
     if (screen == HIDE) draw_hide();
     if (screen == HELP) draw_help();

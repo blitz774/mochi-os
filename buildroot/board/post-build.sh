@@ -6,6 +6,9 @@
 # not needed on the console.
 set -e
 T="$1"
+# the version (Settings > About; updates compare against it)
+V=$(cat "$(dirname "$0")/../../VERSION" 2>/dev/null | tr -d ' \r\n')
+echo "${V:-0}" > "$T/etc/mochi-version"
 find "$T" -name '*-gdb.py' -delete
 H="${HOME%/}"
 [ -n "$H" ] && [ "$H" != "/" ] || exit 0

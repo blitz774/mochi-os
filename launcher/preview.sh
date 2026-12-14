@@ -169,7 +169,13 @@ run unlock a $(dn 10) shot:57-settings-time a shot:58-clock
 run unlock a $(dn 10) a right right right shot:58b-clock-zone
 run unlock a $(dn 10) a down down a right up shot:59-clock-edit
 run unlock a $(dn 10) a down right down a right right right shot:59b-clock-edit-12h
-run unlock a $(dn 18) shot:59c-settings-about a shot:59d-about
+run unlock a $(dn 19) shot:59c-settings-about a shot:59d-about
+# Update Mochi: no file, then a (fake) newer package on the card: the offer and the progress
+run unlock a $(dn 18) shot:59g-settings-update-none
+U=$(mktemp -d); echo "version 1.0.2" > "$U/update.txt"
+tar --format=ustar -cf "$LIB/mochi-update-1.0.2.tar" -C "$U" update.txt; rm -rf "$U"
+run unlock a $(dn 18) shot:59h-settings-update a shot:59i-update a shot:59j-updating
+rm -f "$LIB/mochi-update-1.0.2.tar"
 # Sticks: live view + dead zone / sensitivity, and the calibration (rolling step)
 run unlock a $(dn 16) a shot:59e-sticks
 run unlock a $(dn 16) a down down a left left left left left left left left left left shot:59f-sticks-calibrate

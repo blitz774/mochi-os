@@ -58,3 +58,16 @@ if [ -f "$PERF" ]; then
 fi
 python3 "$HERE/make_card.py" --stock-image "$STOCK_IMAGE" --kernel "$ROOT/out/os/Image" --dtb "$ROOT/out/os/$DTB.dtb" \
   --rootfs "$ROOTFS" --out "$REPO/out/mochi-os.img" $EXTRA
+
+# the update package (Settings > Update Mochi, update.sh): update.txt first, so the launcher
+# reads the version from the first tar header without unpacking anything
+VER=$(tr -d ' \r\n' < "$REPO/VERSION")
+U=$(mktemp -d)
+cp "$ROOT/out/os/Image" "$U/KERNEL"; cp "$ROOT/out/os/$DTB.dtb" "$U/$DTB"; cp "$ROOTFS" "$U/rootfs.squashfs"
+{ echo "version $VER"
+  for f in KERNEL "$DTB" rootfs.squashfs; do echo "sha256 $f $(sha256sum "$U/$f" | cut -d' ' -f1)"; done
+} > "$U/update.txt"
+tar --format=ustar --owner=0 --group=0 --numeric-owner -cf "$REPO/out/mochi-update-$VER.tar" \
+  -C "$U" update.txt KERNEL "$DTB" rootfs.squashfs
+rm -rf "$U"
+echo "update package: $REPO/out/mochi-update-$VER.tar ($(du -h "$REPO/out/mochi-update-$VER.tar" | cut -f1))"
