@@ -2531,7 +2531,7 @@ static void covers_start(int force) {
 
 /* ---------------------------------------------------------------- screens */
 enum { HOME, ALL, POWER, SETTINGS, CHEATS, WELCOME, WIFI, KEYB, COVERS, GAMEMENU, SAVES, ACHIEV, WEB, CLOCK, ABOUT, ALBUM,
-       HIDE, HELP, RESETP, MUSIC, STICKS, UPDATE };
+       HIDE, HELP, RESETP, MUSIC, STICKS, UPDATE, PLAYTIME };
 static int screen = HOME, hsel, hrow, bsel, asel, afilter, psel, ssel, unlocked, wpage;
 /* Settings is on Home unless kids mode is on (then: hold SELECT+START for 3 s) */
 #define SETTINGS_SHOWN (unlocked || !set_kids)
@@ -2813,11 +2813,11 @@ static void upd_find(void);
 enum { ST_BRIGHT, ST_VOL, ST_SOUND, ST_MUSIC, ST_THEME, ST_WALL, ST_STATUS, ST_WIFI, ST_ADD, ST_COVERS, ST_ACHIEV, ST_ART,
        ST_SORT, ST_HIDE, ST_SCALE, ST_LOOK, ST_ROT, ST_PERF, ST_REWIND, ST_ABSWAP, ST_RESUME, ST_SLEEP, ST_ASLEEP,
        ST_TIME, ST_KIDS, ST_LIMIT, ST_PIN, ST_LOCK, ST_HELP, ST_RESET, ST_ABOUT, ST_MORE, ST_STICKS, ST_UPDATE,
-       ST_BED, ST_VOLCAP, NSET };
+       ST_BED, ST_VOLCAP, ST_PLAYTIME, NSET };
 /* Settings shows the everyday things; "More settings" keeps the details out of the way
  * (the defaults are right for nearly everyone). */
 static const int SROWS_MAIN[] = {ST_BRIGHT, ST_VOL, ST_SOUND, ST_MUSIC, ST_THEME, ST_WALL, ST_WIFI, ST_ADD, ST_COVERS,
-                                 ST_ACHIEV, ST_TIME, ST_KIDS, ST_LIMIT, ST_BED, ST_VOLCAP, ST_PIN, ST_LOCK, ST_HELP,
+                                 ST_ACHIEV, ST_TIME, ST_KIDS, ST_LIMIT, ST_BED, ST_VOLCAP, ST_PLAYTIME, ST_PIN, ST_LOCK, ST_HELP,
                                  ST_STICKS, ST_MORE,
                                  ST_UPDATE, ST_ABOUT};
 static const int SROWS_MORE[] = {ST_SCALE, ST_LOOK, ST_ROT, ST_PERF, ST_ART, ST_SORT, ST_HIDE, ST_STATUS,
@@ -2866,7 +2866,8 @@ static void draw_settings(void) {
     [ST_SLEEP] = "Sleep", [ST_ASLEEP] = "Auto sleep", [ST_TIME] = "Date & time", [ST_KIDS] = "Kids mode",
     [ST_LIMIT] = "Daily play limit", [ST_PIN] = "Parent PIN", [ST_LOCK] = "Lock settings",
     [ST_HELP] = "Controls", [ST_STICKS] = "Sticks", [ST_RESET] = "Reset", [ST_ABOUT] = "About", [ST_MORE] = "More settings",
-    [ST_UPDATE] = "Update Mochi", [ST_BED] = "Bedtime", [ST_VOLCAP] = "Volume limit"};
+    [ST_UPDATE] = "Update Mochi", [ST_BED] = "Bedtime", [ST_VOLCAP] = "Volume limit",
+    [ST_PLAYTIME] = "Play time"};
   static const char *about[NSET] = {
     [ST_MUSIC] = "Plays your music softly on Home (put songs in a \"music\" folder on the card).",
     [ST_STATUS] = "What the top right of the screen shows.",
@@ -2895,7 +2896,8 @@ static void draw_settings(void) {
     [ST_MORE] = "Picture, buttons, sleep and other details. Mochi's defaults suit most people.",
     [ST_UPDATE] = "Copy a mochi-update file to the card, then install it here. Games and saves stay.",
     [ST_BED] = "In kids mode, games close (saved) at this time until 7 in the morning.",
-    [ST_VOLCAP] = "In kids mode, the volume never goes above this. Kinder to ears with earbuds."};
+    [ST_VOLCAP] = "In kids mode, the volume never goes above this. Kinder to ears with earbuds.",
+    [ST_PLAYTIME] = "How long games were played: today, the last 7 days, and which games."};
   int vis = 6, first = ssel - 2;
   if (first > nrows - vis) first = nrows - vis;
   if (first < 0) first = 0;
@@ -2961,9 +2963,13 @@ static void draw_settings(void) {
       choice = v; break;
     case ST_LOCK: text(fSmall, "Hides Settings again", LW - 48, y + 15, C_MUTED, 2); break;
     case ST_WIFI: case ST_ADD: case ST_COVERS: case ST_ACHIEV: case ST_TIME: case ST_ABOUT:
-    case ST_HIDE: case ST_PIN: case ST_HELP: case ST_RESET: case ST_MORE: case ST_STICKS: case ST_UPDATE: {   /* opens a page: status + chevron */
+    case ST_HIDE: case ST_PIN: case ST_HELP: case ST_RESET: case ST_MORE: case ST_STICKS: case ST_UPDATE:
+    case ST_PLAYTIME: {   /* opens a page: status + chevron */
       v[0] = 0;
-      if (i == ST_UPDATE) {                            /* (the cards are looked at every 5 s) */
+      if (i == ST_PLAYTIME) {
+        char d[48]; fmt_duration(today_secs, d, sizeof d);
+        if (today_secs) snprintf(v, sizeof v, "%s today", d); else snprintf(v, sizeof v, "None today");
+      } else if (i == ST_UPDATE) {                            /* (the cards are looked at every 5 s) */
         static Uint32 scan_at;
         if (!scan_at || now_ms() - scan_at > 5000) { upd_find(); scan_at = now_ms() ? now_ms() : 1; }
         if (*upd_ver) snprintf(v, sizeof v, "%s ready to install", upd_ver);
@@ -3019,7 +3025,7 @@ static void draw_settings(void) {
   static const char *const kvo[] = {"A", "Open", "B", "Back"};
   hints(NULL, cur == ST_LOCK ? kvl : cur == ST_WIFI || cur == ST_ADD || cur == ST_COVERS || cur == ST_ACHIEV ||
              cur == ST_TIME || cur == ST_ABOUT || cur == ST_HIDE || cur == ST_PIN || cur == ST_HELP ||
-             cur == ST_RESET || cur == ST_MORE || cur == ST_UPDATE ? kvo : kv, 2);
+             cur == ST_RESET || cur == ST_MORE || cur == ST_UPDATE || cur == ST_PLAYTIME ? kvo : kv, 2);
 }
 
 /* Date & time: the time zone (with its summer-time rule), 12/24-hour clock, and setting the
@@ -5669,6 +5675,85 @@ static void hide_list(void) {
   for (int k = 0; k < NSYS; k++) if (cnt[k]) { hd_sys[hd_n] = k; hd_cnt[hd_n] = cnt[k]; hd_n++; }
   if (hd_sel >= hd_n) hd_sel = hd_n ? hd_n - 1 : 0;
 }
+/* Settings > Play time: today, this week, a bar for each of the last 7 days and the most
+ * played games of the week, from playtime.log ("<end epoch>\t<seconds>\t<rom path>"). Without
+ * a set clock the days can't be told apart: then only this session's total is shown. */
+#define PT_TOP 5
+static int pt_day[7], pt_today, pt_week, pt_top_n, pt_top_secs[PT_TOP];
+static char pt_top[PT_TOP][120];
+static void pt_load(void) {
+  memset(pt_day, 0, sizeof pt_day); pt_today = pt_week = pt_top_n = 0;
+  if (!clock_ok()) {
+    FILE *f = fopen("/tmp/xumm-today", "r"); char l[700]; long e; int s;
+    while (f && fgets(l, sizeof l, f)) if (sscanf(l, "%ld\t%d", &e, &s) == 2 && s > 0 && s < 86400) pt_today += s;
+    if (f) fclose(f);
+    return;
+  }
+  time_t now = time(NULL); struct tm tm; localtime_r(&now, &tm);
+  tm.tm_hour = tm.tm_min = tm.tm_sec = 0; tm.tm_mday++; tm.tm_isdst = -1;
+  time_t next_midnight = mktime(&tm);
+  static char path[64][600]; static int secs[64]; int np = 0;
+  FILE *f = fopen(DATA "/playtime.log", "r"); char l[700];
+  while (f && fgets(l, sizeof l, f)) {
+    long e; int s; char p[600];
+    if (sscanf(l, "%ld\t%d\t%599[^\r\n]", &e, &s, p) != 3 || s <= 0 || s >= 86400 || e > (long)next_midnight) continue;
+    long ago = ((long)next_midnight - 1 - e) / 86400;           /* 0 = today */
+    if (ago < 0 || ago > 6) continue;
+    pt_day[6 - ago] += s; pt_week += s;
+    if (!ago) pt_today += s;
+    int i = 0;
+    while (i < np && strcmp(path[i], p)) i++;
+    if (i == np && np < 64) { snprintf(path[np], sizeof path[0], "%s", p); secs[np++] = 0; }
+    if (i < np) secs[i] += s;
+  }
+  if (f) fclose(f);
+  for (int k = 0; k < PT_TOP; k++) {                            /* the week's most played */
+    int best = -1;
+    for (int i = 0; i < np; i++) if (secs[i] > 0 && (best < 0 || secs[i] > secs[best])) best = i;
+    if (best < 0) break;
+    int g = game_by_path(path[best]);
+    if (g >= 0) snprintf(pt_top[k], sizeof pt_top[0], "%s", games[g].title);
+    else { char b[300]; base_name(path[best], b, sizeof b); nice_title(b, pt_top[k], sizeof pt_top[0]); }
+    pt_top_secs[k] = secs[best]; pt_top_n = k + 1; secs[best] = 0;
+  }
+}
+static void draw_playtime(void) {
+  topbar("Play time");
+  char a[48], t[96];
+  fmt_duration(pt_today, a, sizeof a);
+  rrect(24, 56, (LW - 60) / 2, 70, 16, C_CARD, T_LIGHT ? 255 : 220);
+  text(fSmall, "Today", 42, 68, C_MUTED, 0); text(fTitle, pt_today ? a : "Nothing yet", 42, 88, C_TEXT, 0);
+  if (!clock_ok()) {
+    text_fit(fBody, "Set the clock (Settings > Date & time) to see play time by day.", 24, 150, C_MUTED, LW - 48, 0);
+    static const char *const kv[] = {"B", "Back"}; hints(NULL, kv, 1);
+    return;
+  }
+  fmt_duration(pt_week, a, sizeof a);
+  int x2 = 24 + (LW - 60) / 2 + 12;
+  rrect(x2, 56, (LW - 60) / 2, 70, 16, C_CARD, T_LIGHT ? 255 : 220);
+  text(fSmall, "Last 7 days", x2 + 18, 68, C_MUTED, 0); text(fTitle, pt_week ? a : "Nothing yet", x2 + 18, 88, C_TEXT, 0);
+  int mx = 1; for (int i = 0; i < 7; i++) if (pt_day[i] > mx) mx = pt_day[i];
+  time_t now = time(NULL);
+  static const char *const WD[] = {"Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"};
+  int bx = 40, bw = (LW - 80) / 7, base = 228;
+  for (int i = 0; i < 7; i++) {                                 /* oldest on the left, today on the right */
+    time_t d = now - (time_t)(6 - i) * 86400; struct tm dt; localtime_r(&d, &dt);
+    int h = pt_day[i] * 76 / mx;
+    rrect(bx + i * bw + bw / 2 - 12, base - 76, 24, 76, 8, C_TEXT, 18);
+    if (h > 0) rrect(bx + i * bw + bw / 2 - 12, base - (h < 8 ? 8 : h), 24, h < 8 ? 8 : h, 8, i == 6 ? C_RING : C_TEXT, i == 6 ? 255 : 120);
+    text(fSmall, i == 6 ? "Today" : WD[dt.tm_wday], bx + i * bw + bw / 2, base + 6, i == 6 ? C_TEXT : C_MUTED, 1);
+  }
+  text(fSmall, pt_top_n ? "MOST PLAYED THIS WEEK" : "No games played this week", 24, 262, C_MUTED, 0);
+  for (int k = 0; k < pt_top_n; k++) {
+    int y = 284 + k * 28;
+    fmt_duration(pt_top_secs[k], a, sizeof a);
+    snprintf(t, sizeof t, "%s", a);
+    int tw = text(fBody, t, LW - 24, y, C_MUTED, 2);
+    text_fit(fBody, pt_top[k], 24, y, C_TEXT, LW - 72 - tw, 0);
+  }
+  static const char *const kv[] = {"B", "Back"};
+  hints(NULL, kv, 1);
+}
 static void draw_hide(void) {
   topbar("Show systems");
   hide_list();
@@ -6410,6 +6495,7 @@ static void handle_key(int code) {
     case ST_ART: if (da) set_art = !set_art; break;
     case ST_TIME: if (a) { ck_sel = 0; ck_edit = 0; screen = CLOCK; } break;
     case ST_ABOUT: if (a) screen = ABOUT; break;
+    case ST_PLAYTIME: if (a) { pt_load(); screen = PLAYTIME; } break;
     case ST_UPDATE:
       if (a) {
         upd_find();
@@ -6554,6 +6640,8 @@ static void handle_key(int code) {
       toast("Done. Your previous save is kept as an earlier save");
       play(S_TOGGLE_ON); sfx_done = 1;
     } else if (a) { play(S_BUMP); sfx_done = 1; }
+  } else if (screen == PLAYTIME) {
+    if (b) screen = SETTINGS;
   } else if (screen == UPDATE) {                     /* while it runs, nothing interrupts it */
     if (upd_state == 0) {
       if (a) { upd_start(); play(S_SELECT); sfx_done = 1; }
@@ -8679,6 +8767,7 @@ int main(int argc, char **argv) {
     if (screen == ACHIEV) draw_achievements();
     if (screen == CLOCK) draw_clock();
     if (screen == ABOUT) draw_about();
+    if (screen == PLAYTIME) draw_playtime();
     if (screen == UPDATE) {
       upd_poll();
       draw_update();

@@ -155,32 +155,33 @@ run right shot:50-home-favourite
 run down a l shot:51-all-favourites-chip
 run down a r r r r r r r r shot:52-all-psp
 run unlock a down down down down down down shot:53-settings-scrolled
-run unlock a $(dn 18) shot:54-settings-bottom
-run unlock a $(dn 19) a shot:54b-more-settings
-run unlock a $(dn 19) a $(dn 1) right right shot:54c-screen-look-lcd
-run unlock a $(dn 19) a $(dn 13) shot:54d-more-bottom a shot:54e-reset
-run unlock a $(dn 19) a $(dn 6) a shot:54f-show-systems right shot:54g-show-systems-hidden
-run unlock a $(dn 17) a shot:54h-controls
-run unlock a $(dn 15) a shot:54i-pin
+run unlock a $(dn 19) shot:54-settings-bottom
+run unlock a $(dn 20) a shot:54b-more-settings
+run unlock a $(dn 20) a $(dn 1) right right shot:54c-screen-look-lcd
+run unlock a $(dn 20) a $(dn 13) shot:54d-more-bottom a shot:54e-reset
+run unlock a $(dn 20) a $(dn 6) a shot:54f-show-systems right shot:54g-show-systems-hidden
+run unlock a $(dn 18) a shot:54h-controls
+run unlock a $(dn 16) a shot:54i-pin
 run unlock a $(dn 13) right right right shot:54j-settings-bedtime
 run unlock a $(dn 14) right right shot:54k-settings-volume-limit
+run unlock a $(dn 15) shot:54l-settings-playtime a shot:54m-playtime
 run down right right shot:8F-home-music-button a shot:8G-music down down a shot:8H-music-playing
 # Date & time: row, page, another zone, the editor (24 h and 12 h)
-run unlock a $(dn 19) a $(dn 12) shot:56b-settings-autosleep right shot:56c-settings-autosleep-15
+run unlock a $(dn 20) a $(dn 12) shot:56b-settings-autosleep right shot:56c-settings-autosleep-15
 run unlock a $(dn 10) shot:57-settings-time a shot:58-clock
 run unlock a $(dn 10) a right right right shot:58b-clock-zone
 run unlock a $(dn 10) a down down a right up shot:59-clock-edit
 run unlock a $(dn 10) a down right down a right right right shot:59b-clock-edit-12h
-run unlock a $(dn 21) shot:59c-settings-about a shot:59d-about
+run unlock a $(dn 22) shot:59c-settings-about a shot:59d-about
 # Update Mochi: no file, then a (fake) newer package on the card: the offer and the progress
-run unlock a $(dn 20) shot:59g-settings-update-none
+run unlock a $(dn 21) shot:59g-settings-update-none
 U=$(mktemp -d); echo "version 1.0.2" > "$U/update.txt"
 tar --format=ustar -cf "$LIB/mochi-update-1.0.2.tar" -C "$U" update.txt; rm -rf "$U"
-run unlock a $(dn 20) shot:59h-settings-update a shot:59i-update a shot:59j-updating
+run unlock a $(dn 21) shot:59h-settings-update a shot:59i-update a shot:59j-updating
 rm -f "$LIB/mochi-update-1.0.2.tar"
 # Sticks: live view + dead zone / sensitivity, and the calibration (rolling step)
-run unlock a $(dn 18) a shot:59e-sticks
-run unlock a $(dn 18) a down down a left left left left left left left left left left shot:59f-sticks-calibrate
+run unlock a $(dn 19) a shot:59e-sticks
+run unlock a $(dn 19) a down down a left left left left left left left left left left shot:59f-sticks-calibrate
 theme 0
 printf 'theme=0\nsound=1\nkids=1\nlimit=60\n' > "$LIB/xumm/settings.txt"
 run shot:55-kids-home
@@ -273,7 +274,7 @@ if [ -z "${NO_NET:-}" ]; then
   XUMM_NET=1 XUMM_WIFI=online run unlock a $D4 down down a a shot:80-covers-working waitcov shot:81-covers-done
   run shot:82-home-covers
   run down a shot:83-all-covers
-  run unlock a $(dn 19) a $(dn 4) right shot:84-settings-art
+  run unlock a $(dn 20) a $(dn 4) right shot:84-settings-art
   ls "$LIB/xumm/covers" | head -40
 fi
 ls "$OUT"

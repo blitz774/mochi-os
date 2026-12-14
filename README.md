@@ -629,6 +629,9 @@ favourite editing are off. With a daily limit or bedtime, notices appear 5 and 1
 before the end; then the game is **saved** and Home shows "That's all for today" (or "Time
 for bed") until games open again. Bedtime needs the clock to be set (Settings → Date & time).
 
+**Settings → Play time** shows how long was played today and over the last 7 days (a bar
+for each day) and the most played games of the week.
+
 **Getting back into Settings:** on Home, **hold SELECT + START for 3 seconds**. If you set a
 **Parent PIN** (Settings → Parent PIN, 4 to 8 numbers), Mochi asks for it first.
 
