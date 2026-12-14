@@ -1,0 +1,10 @@
+config BR2_PACKAGE_PPSSPP_SA
+	bool "ppsspp-sa"
+	depends on BR2_INSTALL_LIBSTDCPP
+	select BR2_PACKAGE_SDL2
+	help
+	  PPSSPP as a standalone SDL2 program (PPSSPPSDL), the PSP emulator
+	  ROCKNIX runs by default. Mochi: experimental beside the libretro core
+	  (session.sh uses it when mochi/psp-standalone exists on the card).
+
+	  https://www.ppsspp.org

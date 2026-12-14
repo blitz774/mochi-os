@@ -1,0 +1,428 @@
+Mochi: turn the whole RetroArch output (game, menu, notifications) onto the
+portrait XU Mini M panel, and blend the Mochi in-game menu over it. Network commands
+MOCHI_SAVE_SLOT / MOCHI_LOAD_SLOT <n> save/load a given slot for the menu's save slots.
+MOCHI_CHEATS_RELOAD re-reads the game's cheat file after the Mochi menu changed it.
+
+diff -ru a/gfx/drivers/gl2.c b/gfx/drivers/gl2.c
+--- a/gfx/drivers/gl2.c	2026-12-06 21:40:58.207251508 -0500
++++ b/gfx/drivers/gl2.c	2026-12-06 21:40:58.207997284 -0500
+@@ -328,7 +328,211 @@
+ void glkitview_bind_fbo(void);
+ #define gl2_renderchain_bind_backbuffer() glkitview_bind_fbo()
+ #else
+-#define gl2_renderchain_bind_backbuffer() gl2_bind_fb(0)
++/* Mochi (see drm_ctx.c): the "backbuffer" is a landscape texture while the output is
++ * turned; mochi_present_impl() draws it onto the real framebuffer, then blends the
++ * in-game menu that the launcher's gwatch process renders into /tmp/mochi-overlay
++ * (header: "MOVL", seq, w, h, visible, front; then 2 premultiplied RGBA buffers). */
++#include <sys/mman.h>
++#include <sys/stat.h>
++#include <fcntl.h>
++#include <unistd.h>
++extern bool mochi_rot_active;
++extern unsigned mochi_rot_deg;
++extern void (*mochi_rot_present)(unsigned w, unsigned h);
++static GLuint mochi_fbo, mochi_tex, mochi_prog, mochi_otex;
++static GLint mochi_uloc = -1;
++static unsigned mochi_fw, mochi_fh;
++typedef struct { char magic[4]; uint32_t seq, w, h, visible, front, pad[2]; } mochi_ovl_hdr_t;
++static const mochi_ovl_hdr_t *mochi_ovl;
++static size_t mochi_ovl_size;
++static uint32_t mochi_ovl_seq, mochi_ovl_tries;
++
++static GLuint mochi_shader(GLenum type, const char *src)
++{
++   GLuint s = glCreateShader(type);
++   glShaderSource(s, 1, &src, NULL);
++   glCompileShader(s);
++   return s;
++}
++
++static void mochi_ovl_open(void)
++{
++   struct stat st;
++   void *m;
++   int fd;
++   if (mochi_ovl || (mochi_ovl_tries++ % 60))     /* look for it about once a second */
++      return;
++   if ((fd = open("/tmp/mochi-overlay", O_RDONLY)) < 0)
++      return;
++   if (!fstat(fd, &st) && st.st_size > (off_t)sizeof(mochi_ovl_hdr_t))
++   {
++      m = mmap(NULL, st.st_size, PROT_READ, MAP_SHARED, fd, 0);
++      if (m != MAP_FAILED)
++      {
++         mochi_ovl      = (const mochi_ovl_hdr_t*)m;
++         mochi_ovl_size = st.st_size;
++         if (memcmp(mochi_ovl->magic, "MOVL", 4))
++         {
++            munmap(m, st.st_size);
++            mochi_ovl = NULL;
++         }
++      }
++   }
++   close(fd);
++}
++
++static void mochi_present_impl(unsigned w, unsigned h)
++{
++   static const char *vs =
++      "attribute vec2 mp; attribute vec2 mt; varying vec2 mv;\n"
++      "void main() { mv = mt; gl_Position = vec4(mp, 0.0, 1.0); }\n";
++   static const char *fs =
++      "#ifdef GL_ES\nprecision mediump float;\n#endif\n"
++      "varying vec2 mv; uniform sampler2D ms;\n"
++      "void main() { gl_FragColor = texture2D(ms, mv); }\n";
++   static const GLfloat pos[8] = { -1.0f, -1.0f, 1.0f, -1.0f, -1.0f, 1.0f, 1.0f, 1.0f };
++   GLfloat tc[8], tco[8];
++   GLint prog = 0, tex = 0, abuf = 0, atex = 0, vp[4];
++   GLboolean blend, scissor, depth, cull, stencil;
++   bool ovl = false;
++   int i;
++
++   if (!mochi_fbo)
++      return;
++   if (!mochi_prog)
++   {
++      mochi_prog = glCreateProgram();
++      glAttachShader(mochi_prog, mochi_shader(GL_VERTEX_SHADER, vs));
++      glAttachShader(mochi_prog, mochi_shader(GL_FRAGMENT_SHADER, fs));
++      glBindAttribLocation(mochi_prog, 14, "mp");
++      glBindAttribLocation(mochi_prog, 15, "mt");
++      glLinkProgram(mochi_prog);
++      mochi_uloc = glGetUniformLocation(mochi_prog, "ms");
++   }
++   /* screen corner (x, y) -> landscape texture coordinate, turned like the launcher */
++   for (i = 0; i < 4; i++)
++   {
++      float x = pos[2 * i], y = pos[2 * i + 1];
++      if (mochi_rot_deg == 90) { tc[2 * i] = (1.0f - y) * 0.5f; tc[2 * i + 1] = (x + 1.0f) * 0.5f; }
++      else                     { tc[2 * i] = (1.0f + y) * 0.5f; tc[2 * i + 1] = (1.0f - x) * 0.5f; }
++      /* the overlay is stored top row first: flip v */
++      tco[2 * i] = tc[2 * i]; tco[2 * i + 1] = 1.0f - tc[2 * i + 1];
++   }
++
++   glGetIntegerv(GL_CURRENT_PROGRAM, &prog);
++   glGetIntegerv(GL_ACTIVE_TEXTURE, &atex);
++   glActiveTexture(GL_TEXTURE0);
++   glGetIntegerv(GL_TEXTURE_BINDING_2D, &tex);
++   glGetIntegerv(GL_ARRAY_BUFFER_BINDING, &abuf);
++   glGetIntegerv(GL_VIEWPORT, vp);          /* RetroArch sets it only on changes: put it back */
++   blend   = glIsEnabled(GL_BLEND);
++   scissor = glIsEnabled(GL_SCISSOR_TEST);
++   depth   = glIsEnabled(GL_DEPTH_TEST);
++   cull    = glIsEnabled(GL_CULL_FACE);
++   stencil = glIsEnabled(GL_STENCIL_TEST);
++
++   /* the in-game menu picture, if gwatch is showing one */
++   mochi_ovl_open();
++   if (mochi_ovl && mochi_ovl->visible && mochi_ovl->w == mochi_fw && mochi_ovl->h == mochi_fh
++         && sizeof(mochi_ovl_hdr_t) + 2 * (size_t)mochi_fw * mochi_fh * 4 <= mochi_ovl_size)
++   {
++      if (!mochi_otex)
++      {
++         glGenTextures(1, &mochi_otex);
++         glBindTexture(GL_TEXTURE_2D, mochi_otex);
++         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
++         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
++         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
++         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
++         mochi_ovl_seq = mochi_ovl->seq - 1;
++      }
++      if (mochi_ovl->seq != mochi_ovl_seq)
++      {
++         const uint8_t *px = (const uint8_t*)(mochi_ovl + 1)
++            + (size_t)(mochi_ovl->front & 1) * mochi_fw * mochi_fh * 4;
++         mochi_ovl_seq = mochi_ovl->seq;
++         glBindTexture(GL_TEXTURE_2D, mochi_otex);
++         glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
++         glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, mochi_fw, mochi_fh, 0, GL_RGBA, GL_UNSIGNED_BYTE, px);
++      }
++      ovl = true;
++   }
++
++   gl2_bind_fb(0);
++   glViewport(0, 0, w, h);
++   glDisable(GL_BLEND); glDisable(GL_SCISSOR_TEST); glDisable(GL_DEPTH_TEST);
++   glDisable(GL_CULL_FACE); glDisable(GL_STENCIL_TEST);
++   glBindBuffer(GL_ARRAY_BUFFER, 0);
++   glUseProgram(mochi_prog);
++   glUniform1i(mochi_uloc, 0);
++   glEnableVertexAttribArray(14);
++   glEnableVertexAttribArray(15);
++   glVertexAttribPointer(14, 2, GL_FLOAT, GL_FALSE, 0, pos);
++   glVertexAttribPointer(15, 2, GL_FLOAT, GL_FALSE, 0, tc);
++   glBindTexture(GL_TEXTURE_2D, mochi_tex);
++   glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
++   if (ovl)
++   {
++      glEnable(GL_BLEND);
++      glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
++      glVertexAttribPointer(15, 2, GL_FLOAT, GL_FALSE, 0, tco);
++      glBindTexture(GL_TEXTURE_2D, mochi_otex);
++      glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
++      glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);   /* what RetroArch uses */
++   }
++   glDisableVertexAttribArray(14);
++   glDisableVertexAttribArray(15);
++
++   glUseProgram(prog);
++   glBindTexture(GL_TEXTURE_2D, tex);
++   glActiveTexture(atex);
++   glBindBuffer(GL_ARRAY_BUFFER, abuf);
++   if (blend)   glEnable(GL_BLEND);        else glDisable(GL_BLEND);
++   if (scissor) glEnable(GL_SCISSOR_TEST); else glDisable(GL_SCISSOR_TEST);
++   if (depth)   glEnable(GL_DEPTH_TEST);   else glDisable(GL_DEPTH_TEST);
++   if (cull)    glEnable(GL_CULL_FACE);    else glDisable(GL_CULL_FACE);
++   if (stencil) glEnable(GL_STENCIL_TEST); else glDisable(GL_STENCIL_TEST);
++   glViewport(vp[0], vp[1], vp[2], vp[3]);
++   gl2_bind_fb(mochi_fbo);                 /* readbacks (screenshots) see the upright picture */
++}
++
++/* the framebuffer RetroArch's final pass draws into: ours while turned, else the screen */
++static GLuint mochi_backbuffer(void)
++{
++   unsigned w = 0, h = 0;
++   GLint tex = 0;
++   if (!mochi_rot_active)
++      return 0;
++   video_driver_get_size(&w, &h);
++   if (!w || !h)
++      return 0;
++   if (!mochi_fbo || w != mochi_fw || h != mochi_fh)
++   {
++      glGetIntegerv(GL_TEXTURE_BINDING_2D, &tex);
++      if (!mochi_tex)
++         glGenTextures(1, &mochi_tex);
++      glBindTexture(GL_TEXTURE_2D, mochi_tex);
++      glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
++      glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
++      glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
++      glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
++      glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
++      glBindTexture(GL_TEXTURE_2D, tex);
++      if (!mochi_fbo)
++         gl2_gen_fb(1, &mochi_fbo);
++      gl2_bind_fb(mochi_fbo);
++      gl2_fb_texture_2d(RARCH_GL_FRAMEBUFFER, RARCH_GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, mochi_tex, 0);
++      if (gl2_check_fb_status(RARCH_GL_FRAMEBUFFER) != RARCH_GL_FRAMEBUFFER_COMPLETE)
++         RARCH_ERR("[Mochi]: offscreen buffer %ux%u incomplete\n", w, h);
++      else
++         RARCH_LOG("[Mochi]: drawing landscape %ux%u, turned onto the panel\n", w, h);
++      mochi_fw = w;
++      mochi_fh = h;
++      mochi_rot_present = mochi_present_impl;
++   }
++   return mochi_fbo;
++}
++#define gl2_renderchain_bind_backbuffer() gl2_bind_fb(mochi_backbuffer())
+ #endif
+
+ /**
+@@ -3556,6 +3760,10 @@
+       SET_TEXTURE_COORDS(feedback_info.coord, xamt, yamt);
+    }
+
++   /* Mochi: without a shader chain the frame is drawn straight to the "backbuffer",
++    * so bind it here too (the turned buffer while the panel is portrait) */
++   if (!(gl->flags & GL2_FLAG_FBO_INITED))
++      gl2_renderchain_bind_backbuffer();
+    glClear(GL_COLOR_BUFFER_BIT);
+
+    params.data             = gl;
+diff -ru a/gfx/drivers_context/drm_ctx.c b/gfx/drivers_context/drm_ctx.c
+--- a/gfx/drivers_context/drm_ctx.c	2026-12-06 21:40:58.205056117 -0500
++++ b/gfx/drivers_context/drm_ctx.c	2026-12-06 21:40:58.207678917 -0500
+@@ -476,13 +476,39 @@
+       RARCH_WARN("[KMS]: Swap intervals > 1 currently not supported. Will use swap interval of 1.\n");
+ }
+ 
++/* Mochi: the XU Mini M panel is portrait (480x640) but games and menus are
++ * landscape. With MOCHI_ROTATE=90|270 in the environment the video driver is told the
++ * screen is landscape (640x480), draws everything (game, menu, notifications) into an
++ * offscreen buffer, and gl2.c turns that buffer onto the panel at swap time. */
++bool mochi_rot_active      = false;
++unsigned mochi_rot_deg     = 0;
++void (*mochi_rot_present)(unsigned w, unsigned h) = NULL;
++static bool mochi_mode_set = false;
++
++static void mochi_rot_update(void)
++{
++   const char *e;
++   if (!mochi_mode_set || !g_drm_mode || mochi_rot_active)
++      return;
++   e             = getenv("MOCHI_ROTATE");
++   mochi_rot_deg = e ? (unsigned)atoi(e) : 0;
++   if (     (mochi_rot_deg == 90 || mochi_rot_deg == 270)
++         && g_drm_mode->vdisplay > g_drm_mode->hdisplay)
++   {
++      mochi_rot_active = true;
++      RARCH_LOG("[Mochi]: portrait panel %ux%u, output turned %u degrees\n",
++            g_drm_mode->hdisplay, g_drm_mode->vdisplay, mochi_rot_deg);
++   }
++}
++
+ static void gfx_ctx_drm_check_window(void *data, bool *quit,
+       bool *resize, unsigned *width, unsigned *height)
+ {
+    *resize = false;
+    *quit   = (bool)frontend_driver_get_signal_handler_state();
+-   *width = g_drm_mode->hdisplay;
+-   *height = g_drm_mode->vdisplay;
++   mochi_rot_update();
++   *width = mochi_rot_active ? g_drm_mode->vdisplay : g_drm_mode->hdisplay;
++   *height = mochi_rot_active ? g_drm_mode->hdisplay : g_drm_mode->vdisplay;
+ }
+ 
+ static void drm_flip_handler(int fd, unsigned frame,
+@@ -599,6 +625,8 @@
+       egl_bind_hw_render(&drm->egl, true);
+    }
+ 
++   if (mochi_rot_active && mochi_rot_present)
++      mochi_rot_present(drm->fb_width, drm->fb_height);
+ #ifdef HAVE_EGL
+    egl_swap_buffers(&drm->egl);
+ #endif
+@@ -629,8 +657,9 @@
+    if (!drm)
+       return;
+ 
+-   *width  = drm->fb_width;
+-   *height = drm->fb_height;
++   mochi_rot_update();
++   *width  = mochi_rot_active ? drm->fb_height : drm->fb_width;
++   *height = mochi_rot_active ? drm->fb_width  : drm->fb_height;
+ }
+ 
+ static void gfx_ctx_drm_get_video_output_size(void *data,
+@@ -844,6 +873,7 @@
+       /* Let's exit, since modeswitching will happen while swapping buffers */
+       return true;
+    }
++   mochi_mode_set = true;   /* sizes asked for from now on are the landscape ones */
+    if ((width == 0 && height == 0) || !fullscreen)
+    {
+       RARCH_WARN("[KMS]: Falling back to mode 0 (default)\n");
+diff -ru a/command.c b/command.c
+--- a/command.c
++++ b/command.c
+@@ -722,6 +722,80 @@
+    return ret;
+ }
+ 
++/* Mochi: save to / load from a given slot through the normal save/load events (so
++ * thumbnails, hardcore-mode checks and the paused-frame refresh all apply), without
++ * leaving RetroArch's current slot changed. Slot -1 = the resume point (.state.auto).
++ * Reply: "MOCHI_SAVE_SLOT <n> 1|0". */
++static bool command_mochi_slot(command_t *cmd, const char *arg, bool save)
++{
++   char reply[64];
++   size_t _len;
++   settings_t *settings = config_get_ptr();
++   long slot            = strtol(arg, NULL, 10);
++   int old_slot         = settings->ints.state_slot;
++   bool ret;
++   if (slot < -1 || slot > 999)
++      slot = 0;
++   settings->ints.state_slot = (int)slot;
++   ret = command_event(save ? CMD_EVENT_SAVE_STATE : CMD_EVENT_LOAD_STATE, NULL);
++   settings->ints.state_slot = old_slot;
++   _len = (size_t)snprintf(reply, sizeof(reply), "%s %ld %d",
++         save ? "MOCHI_SAVE_SLOT" : "MOCHI_LOAD_SLOT", slot, ret ? 1 : 0);
++   cmd->replier(cmd, reply, _len);
++   return ret;
++}
++
++bool command_mochi_save_slot(command_t *cmd, const char *arg)
++{
++   return command_mochi_slot(cmd, arg, true);
++}
++
++bool command_mochi_load_slot(command_t *cmd, const char *arg)
++{
++   return command_mochi_slot(cmd, arg, false);
++}
++
++/* Mochi: frames shown so far and the game's own frame rate (the speed shown in the
++ * Mochi menu and logged to mochi/logs/speed.log). Reply: "MOCHI_FRAMES <frames> <fps>". */
++bool command_mochi_frames(command_t *cmd, const char *arg)
++{
++   char reply[96];
++   size_t _len;
++   video_driver_state_t *video_st = video_state_get_ptr();
++   (void)arg;
++   _len = (size_t)snprintf(reply, sizeof(reply), "MOCHI_FRAMES %llu %.3f",
++         (unsigned long long)video_st->frame_count, video_st->av_info.timing.fps);
++   cmd->replier(cmd, reply, _len);
++   return true;
++}
++
++/* Mochi: the Mochi menu changed the game's cheat file (<cheat_database_path>/<core
++ * library name>/<game>.cht): drop the cheats in use, read the file again and apply it.
++ * No file (every cheat switched off) = no cheats. Reply: "MOCHI_CHEATS_RELOAD <count>". */
++#include "core.h"
++bool command_mochi_cheats_reload(command_t *cmd, const char *arg)
++{
++   char reply[64];
++   size_t _len;
++   unsigned n = 0;
++   (void)arg;
++#ifdef HAVE_CHEATS
++   {
++      settings_t *settings = config_get_ptr();
++      core_reset_cheat();
++      cheat_manager_state_free();
++      cheat_manager_alloc_if_empty();
++      cheat_manager_load_game_specific_cheats(settings->paths.path_cheat_database);
++      n = cheat_manager_get_size();
++      if (n)
++         cheat_manager_apply_cheats();
++   }
++#endif
++   _len = (size_t)snprintf(reply, sizeof(reply), "MOCHI_CHEATS_RELOAD %u", n);
++   cmd->replier(cmd, reply, _len);
++   return true;
++}
++
+ bool command_play_replay_slot(command_t *cmd, const char *arg)
+ {
+ #ifdef HAVE_BSV_MOVIE
+@@ -934,9 +1008,10 @@
+          _len += strlcpy(reply + _len, "PLAYING", sizeof(reply) - _len);
+       _len    += strlcpy(reply + _len, " ", sizeof(reply) - _len);
+-      if (core_info)
++      /* Mochi: no .info files are shipped, so system_id is NULL: strlcpy crashed here */
++      if (core_info && core_info->system_id)
+          _len += strlcpy(reply + _len, core_info->system_id,
+                sizeof(reply) - _len);
+-      else
++      else if (runloop_st->system.info.library_name)
+          _len += strlcpy(reply + _len, runloop_st->system.info.library_name,
+                sizeof(reply) - _len);
+       _len    += strlcpy(reply + _len, ",", sizeof(reply) - _len);
+diff -ru a/command.h b/command.h
+--- a/command.h
++++ b/command.h
+@@ -406,6 +406,10 @@
+ bool command_get_config_param(command_t *cmd, const char* arg);
+ bool command_show_osd_msg(command_t *cmd, const char* arg);
+ bool command_load_state_slot(command_t *cmd, const char* arg);
++bool command_mochi_save_slot(command_t *cmd, const char* arg);
++bool command_mochi_load_slot(command_t *cmd, const char* arg);
++bool command_mochi_frames(command_t *cmd, const char* arg);
++bool command_mochi_cheats_reload(command_t *cmd, const char* arg);
+ bool command_play_replay_slot(command_t *cmd, const char* arg);
+ #ifdef HAVE_CHEEVOS
+ bool command_read_ram(command_t *cmd, const char *arg);
+@@ -432,6 +436,10 @@
+    { "WRITE_CORE_MEMORY",command_write_memory,     "<address> <byte1> <byte2> ..." },
+
+    { "LOAD_STATE_SLOT",command_load_state_slot, "<slot number>"},
++   { "MOCHI_SAVE_SLOT",command_mochi_save_slot, "<slot number>"},
++   { "MOCHI_LOAD_SLOT",command_mochi_load_slot, "<slot number>"},
++   { "MOCHI_FRAMES",command_mochi_frames, "No argument"},
++   { "MOCHI_CHEATS_RELOAD",command_mochi_cheats_reload, "No argument"},
+    { "PLAY_REPLAY_SLOT",command_play_replay_slot, "<slot number>"},
+ };
+ 

@@ -1,0 +1,75 @@
+Mochi: stick directions - left stick default fixed for the XU Mini M, adc_invert sysfs
+
+diff -ru a/arch/arm64/boot/dts/rockchip/rk3326-magicx-xu-mini-m.dts b/arch/arm64/boot/dts/rockchip/rk3326-magicx-xu-mini-m.dts
+--- a/arch/arm64/boot/dts/rockchip/rk3326-magicx-xu-mini-m.dts	2026-12-13 09:41:16.648669876 -0500
++++ b/arch/arm64/boot/dts/rockchip/rk3326-magicx-xu-mini-m.dts	2026-12-13 09:41:16.660038417 -0500
+@@ -71,8 +71,12 @@
+ &joypad {
+ 	joypad-name = "XU Mini M Gamepad";
+ 
++	/* Mochi: on the console tested, the left stick read reversed on both axes with
++	 * ROCKNIX's flags (device report); the right stick is unchanged. Settings > Sticks >
++	 * Calibrate checks every axis on each console anyway (adc_invert). */
+ 	invert-absrx;
+-	/delete-property/ invert-absx;
++	invert-absx;
++	/delete-property/ invert-absy;
+ 
+ 	sw5 {
+ 		gpios = <&gpio2 RK_PA3 GPIO_ACTIVE_LOW>;
+diff -ru a/drivers/input/joystick/xu10-joypad.c b/drivers/input/joystick/xu10-joypad.c
+--- a/drivers/input/joystick/xu10-joypad.c	2026-12-13 09:41:16.638137471 -0500
++++ b/drivers/input/joystick/xu10-joypad.c	2026-12-13 09:41:16.659944674 -0500
+@@ -597,6 +597,44 @@
+ static DEVICE_ATTR(adc_deadzone, S_IWUSR | S_IRUGO,
+ 		   joypad_show_adc_deadzone, joypad_store_adc_deadzone);
+ 
++/*
++ * Mochi: which way each stick axis points.
++ * /sys/devices/platform/.../adc_invert [rw]: "i0 i1 ..." per amux channel (1 = reversed).
++ * Consoles of the same model are wired both ways; Settings > Sticks > Calibrate finds the
++ * direction of every axis and writes it here (and Mochi puts it back at every start).
++ */
++static ssize_t joypad_show_adc_invert(struct device *dev,
++				      struct device_attribute *attr, char *buf)
++{
++	struct joypad *joypad = platform_get_drvdata(to_platform_device(dev));
++	ssize_t pos = 0;
++	int nbtn;
++
++	for (nbtn = 0; nbtn < joypad->amux_count; nbtn++)
++		pos += sprintf(&buf[pos], "%d%c", joypad->adcs[nbtn].invert ? 1 : 0,
++			       nbtn + 1 < joypad->amux_count ? ' ' : '\n');
++	return pos;
++}
++
++static ssize_t joypad_store_adc_invert(struct device *dev,
++				       struct device_attribute *attr,
++				       const char *buf, size_t count)
++{
++	struct joypad *joypad = platform_get_drvdata(to_platform_device(dev));
++	int v[4], n, nbtn;
++
++	n = sscanf(buf, "%d %d %d %d", &v[0], &v[1], &v[2], &v[3]);
++	if (joypad->amux_count > 4 || n != joypad->amux_count)
++		return -EINVAL;
++	mutex_lock(&joypad->lock);
++	for (nbtn = 0; nbtn < joypad->amux_count; nbtn++)
++		joypad->adcs[nbtn].invert = v[nbtn] != 0;
++	mutex_unlock(&joypad->lock);
++	return count;
++}
++static DEVICE_ATTR(adc_invert, S_IWUSR | S_IRUGO,
++		   joypad_show_adc_invert, joypad_store_adc_invert);
++
+ /*----------------------------------------------------------------------------*/
+ /*----------------------------------------------------------------------------*/
+ static struct attribute *joypad_attrs[] = {
+@@ -609,6 +647,7 @@
+ 	&dev_attr_adc_raw.attr,
+ 	&dev_attr_adc_tuning.attr,
+ 	&dev_attr_adc_deadzone.attr,
++	&dev_attr_adc_invert.attr,
+ 	NULL,
+ };
+ 

@@ -1,0 +1,4 @@
+config BR2_PACKAGE_XUMM_FONTS
+	bool "xumm-fonts"
+	help
+	  Inter typeface (OFL) for the xumm launcher UI.

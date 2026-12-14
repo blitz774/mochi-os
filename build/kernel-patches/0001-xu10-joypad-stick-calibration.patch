@@ -1,0 +1,145 @@
+Mochi: stick calibration for the XU Mini M joypad (xu10-joypad)
+
+adc_raw / adc_tuning / adc_deadzone sysfs attributes so Settings > Sticks can measure
+each axis' real travel and scale it to the full range; the dead zone is taken off
+the travel (no jump when leaving it).
+
+--- a/drivers/input/joystick/xu10-joypad.c	2026-12-13 07:22:56.301217572 -0500
++++ b/drivers/input/joystick/xu10-joypad.c	2026-12-13 07:22:56.312809210 -0500
+@@ -65,6 +65,8 @@
+ 	int amux_ch;
+ 	/* adc data tuning value([percent), p = positive, n = negative */
+ 	int tuning_p, tuning_n;
++	/* Mochi: last centred reading before dead zone / tuning (for calibration) */
++	int raw;
+ };
+ 
+ struct analog_mux {
+@@ -505,6 +507,97 @@
+ 		   joypad_store_amux_debug);
+ 
+ /*----------------------------------------------------------------------------*/
++/*
++ * Mochi: stick calibration from user space
++ *
++ * /sys/devices/platform/.../adc_raw [r]
++ *   one line per amux channel: "<abs code> <invert> <centred raw> <report max>"
++ * /sys/devices/platform/.../adc_tuning [rw]
++ *   read: "<p> <n>" per channel; write: "p0 n0 p1 n1 ..." (percent, 50..1000)
++ * /sys/devices/platform/.../adc_deadzone [rw]
++ *   dead zone in raw units (0..600)
++ */
++static ssize_t joypad_show_adc_raw(struct device *dev,
++				   struct device_attribute *attr, char *buf)
++{
++	struct joypad *joypad = platform_get_drvdata(to_platform_device(dev));
++	ssize_t pos = 0;
++	int nbtn;
++
++	for (nbtn = 0; nbtn < joypad->amux_count; nbtn++) {
++		struct bt_adc *adc = &joypad->adcs[nbtn];
++
++		pos += sprintf(&buf[pos], "%d %d %d %d\n", adc->report_type,
++			       adc->invert ? 1 : 0, adc->raw, adc->max);
++	}
++	return pos;
++}
++static DEVICE_ATTR(adc_raw, S_IRUGO, joypad_show_adc_raw, NULL);
++
++static ssize_t joypad_show_adc_tuning(struct device *dev,
++				      struct device_attribute *attr, char *buf)
++{
++	struct joypad *joypad = platform_get_drvdata(to_platform_device(dev));
++	ssize_t pos = 0;
++	int nbtn;
++
++	for (nbtn = 0; nbtn < joypad->amux_count; nbtn++)
++		pos += sprintf(&buf[pos], "%d %d\n", joypad->adcs[nbtn].tuning_p,
++			       joypad->adcs[nbtn].tuning_n);
++	return pos;
++}
++
++static ssize_t joypad_store_adc_tuning(struct device *dev,
++				       struct device_attribute *attr,
++				       const char *buf, size_t count)
++{
++	struct joypad *joypad = platform_get_drvdata(to_platform_device(dev));
++	int v[8], n, nbtn;
++
++	n = sscanf(buf, "%d %d %d %d %d %d %d %d", &v[0], &v[1], &v[2], &v[3],
++		   &v[4], &v[5], &v[6], &v[7]);
++	if (joypad->amux_count > 4 || n != 2 * joypad->amux_count)
++		return -EINVAL;
++	for (n = 0; n < 2 * joypad->amux_count; n++)
++		if (v[n] < 50 || v[n] > 1000)
++			return -EINVAL;
++	mutex_lock(&joypad->lock);
++	for (nbtn = 0; nbtn < joypad->amux_count; nbtn++) {
++		joypad->adcs[nbtn].tuning_p = v[2 * nbtn];
++		joypad->adcs[nbtn].tuning_n = v[2 * nbtn + 1];
++	}
++	mutex_unlock(&joypad->lock);
++	return count;
++}
++static DEVICE_ATTR(adc_tuning, S_IWUSR | S_IRUGO,
++		   joypad_show_adc_tuning, joypad_store_adc_tuning);
++
++static ssize_t joypad_show_adc_deadzone(struct device *dev,
++					struct device_attribute *attr, char *buf)
++{
++	struct joypad *joypad = platform_get_drvdata(to_platform_device(dev));
++
++	return sprintf(buf, "%d\n", joypad->bt_adc_deadzone);
++}
++
++static ssize_t joypad_store_adc_deadzone(struct device *dev,
++					 struct device_attribute *attr,
++					 const char *buf, size_t count)
++{
++	struct joypad *joypad = platform_get_drvdata(to_platform_device(dev));
++	unsigned long v;
++
++	if (kstrtoul(buf, 10, &v) || v > 600)
++		return -EINVAL;
++	mutex_lock(&joypad->lock);
++	joypad->bt_adc_deadzone = (int)v;
++	mutex_unlock(&joypad->lock);
++	return count;
++}
++static DEVICE_ATTR(adc_deadzone, S_IWUSR | S_IRUGO,
++		   joypad_show_adc_deadzone, joypad_store_adc_deadzone);
++
++/*----------------------------------------------------------------------------*/
+ /*----------------------------------------------------------------------------*/
+ static struct attribute *joypad_attrs[] = {
+ 	&dev_attr_poll_interval.attr,
+@@ -513,6 +606,9 @@
+ 	&dev_attr_enable.attr,
+ 	&dev_attr_adc_cal.attr,
+ 	&dev_attr_amux_debug.attr,
++	&dev_attr_adc_raw.attr,
++	&dev_attr_adc_tuning.attr,
++	&dev_attr_adc_deadzone.attr,
+ 	NULL,
+ };
+ 
+@@ -562,11 +658,17 @@
+ 			continue;
+ 		}
+ 		adc->value = adc->value - adc->cal;
++		adc->raw = adc->value;
+ 
+-		/* Joystick Deadzone check */
++		/* Joystick Deadzone check. Mochi: the dead zone is taken off the travel instead
++		 * of cut out of it, so leaving it starts from 0 rather than jumping */
+ 		if (joypad->bt_adc_deadzone) {
+-			if (abs(adc->value) < joypad->bt_adc_deadzone)
++			int dz = joypad->bt_adc_deadzone;
++
++			if (abs(adc->value) < dz)
+ 				adc->value = 0;
++			else
++				adc->value += adc->value > 0 ? -dz : dz;
+ 		}
+ 
+ 		/* adc data tuning */

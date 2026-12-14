@@ -1,0 +1,71 @@
+Mochi: adc_axes - map each stick wire to any axis (swapped or reversed wiring)
+
+--- a/drivers/input/joystick/xu10-joypad.c	2026-12-13 09:59:41.495284269 -0500
++++ b/drivers/input/joystick/xu10-joypad.c	2026-12-13 09:59:41.508229512 -0500
+@@ -635,6 +635,58 @@
+ static DEVICE_ATTR(adc_invert, S_IWUSR | S_IRUGO,
+ 		   joypad_show_adc_invert, joypad_store_adc_invert);
+ 
++/*
++ * Mochi: which axis each stick wire reports, and which way.
++ * /sys/devices/platform/.../adc_axes [rw]: "code invert" per amux channel, e.g.
++ * "4 0 3 1 1 0 0 1" (codes ABS_X 0, ABS_Y 1, ABS_RX 3, ABS_RY 4, each used once).
++ * Consoles of one model are wired differently (reversed or swapped axes); Settings >
++ * Sticks > Calibrate measures it and writes it here.
++ */
++static ssize_t joypad_show_adc_axes(struct device *dev,
++				    struct device_attribute *attr, char *buf)
++{
++	struct joypad *joypad = platform_get_drvdata(to_platform_device(dev));
++	ssize_t pos = 0;
++	int nbtn;
++
++	for (nbtn = 0; nbtn < joypad->amux_count; nbtn++)
++		pos += sprintf(&buf[pos], "%d %d%c", joypad->adcs[nbtn].report_type,
++			       joypad->adcs[nbtn].invert ? 1 : 0,
++			       nbtn + 1 < joypad->amux_count ? ' ' : '\n');
++	return pos;
++}
++
++static ssize_t joypad_store_adc_axes(struct device *dev,
++				     struct device_attribute *attr,
++				     const char *buf, size_t count)
++{
++	struct joypad *joypad = platform_get_drvdata(to_platform_device(dev));
++	int v[8], n, nbtn, used = 0;
++
++	n = sscanf(buf, "%d %d %d %d %d %d %d %d", &v[0], &v[1], &v[2], &v[3],
++		   &v[4], &v[5], &v[6], &v[7]);
++	if (joypad->amux_count > 4 || n != 2 * joypad->amux_count)
++		return -EINVAL;
++	for (nbtn = 0; nbtn < joypad->amux_count; nbtn++) {
++		int code = v[2 * nbtn];
++
++		if (code != ABS_X && code != ABS_Y && code != ABS_RX && code != ABS_RY)
++			return -EINVAL;
++		if (used & (1 << code))
++			return -EINVAL;
++		used |= 1 << code;
++	}
++	mutex_lock(&joypad->lock);
++	for (nbtn = 0; nbtn < joypad->amux_count; nbtn++) {
++		joypad->adcs[nbtn].report_type = v[2 * nbtn];
++		joypad->adcs[nbtn].invert = v[2 * nbtn + 1] != 0;
++	}
++	mutex_unlock(&joypad->lock);
++	return count;
++}
++static DEVICE_ATTR(adc_axes, S_IWUSR | S_IRUGO,
++		   joypad_show_adc_axes, joypad_store_adc_axes);
++
+ /*----------------------------------------------------------------------------*/
+ /*----------------------------------------------------------------------------*/
+ static struct attribute *joypad_attrs[] = {
+@@ -648,6 +700,7 @@
+ 	&dev_attr_adc_tuning.attr,
+ 	&dev_attr_adc_deadzone.attr,
+ 	&dev_attr_adc_invert.attr,
++	&dev_attr_adc_axes.attr,
+ 	NULL,
+ };
+ 

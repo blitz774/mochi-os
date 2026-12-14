@@ -1,0 +1,46 @@
+Mochi: "touch peek" for single-screen play on a 640x480 handheld without a touch
+screen. With a Top-only layout, the bottom (touch) screen is shown while the joystick
+stylus cursor is in use (moved or touching, until melonds_cursor_timeout runs out),
+then the top screen comes back.
+
+diff -ru a/src/libretro/input/input.cpp b/src/libretro/input/input.cpp
+--- a/src/libretro/input/input.cpp	2026-12-07 04:34:00.930197092 -0500
++++ b/src/libretro/input/input.cpp	2026-12-07 04:34:00.930613731 -0500
+@@ -140,6 +140,8 @@
+ 
+     // Adjust the screen layout based on the frontend's input
+     _joypad.Apply(layout);
++    // Mochi: show the touch screen while the stylus cursor is being used
++    layout.SetTouchPeek(_cursor.CursorVisible() || _cursor.IsTouching());
+ }
+ 
+ void InputState::Apply(melonDS::NDS& nds, ScreenLayoutData& layout, MicrophoneState& mic, CoreConfig& config) const noexcept {
+diff -ru a/src/libretro/screenlayout.hpp b/src/libretro/screenlayout.hpp
+--- a/src/libretro/screenlayout.hpp	2026-12-07 04:34:00.930065749 -0500
++++ b/src/libretro/screenlayout.hpp	2026-12-07 04:34:00.930562140 -0500
+@@ -162,7 +162,16 @@
+ 
+         unsigned LayoutIndex() const noexcept { return _layoutIndex; }
+         unsigned NumberOfLayouts() const noexcept { return _numberOfLayouts; }
+-        ScreenLayout Layout() const noexcept { return _layouts[_layoutIndex]; }
++        ScreenLayout Layout() const noexcept {
++            // Mochi: a top-only layout shows the touch screen while the stylus cursor is in use
++            ScreenLayout layout = _layouts[_layoutIndex];
++            return (_touchPeek && layout == ScreenLayout::TopOnly) ? ScreenLayout::BottomOnly : layout;
++        }
++        void SetTouchPeek(bool peek) noexcept {
++            ScreenLayout oldLayout = Layout();
++            _touchPeek = peek;
++            if (oldLayout != Layout()) _dirty = true;
++        }
+         void SetLayouts(const std::array<ScreenLayout, config::screen::MAX_SCREEN_LAYOUTS>& layouts, unsigned numberOfLayouts) noexcept {
+             ScreenLayout oldLayout = Layout();
+ 
+@@ -294,6 +303,7 @@
+         unsigned hybridRatio;
+ 
+         unsigned _layoutIndex;
++        bool _touchPeek = false;
+         unsigned _numberOfLayouts;
+         std::array<ScreenLayout, config::screen::MAX_SCREEN_LAYOUTS> _layouts;
+ 

@@ -1,0 +1,8 @@
+config BR2_PACKAGE_LIBRETRO_MELONDSDS
+	bool "libretro-melondsds"
+	depends on BR2_INSTALL_LIBSTDCPP
+	help
+	  melonDS DS (Nintendo DS) as a libretro core: software renderer on its
+	  own thread, ARM64 JIT, built-in BIOS/firmware (real dumps optional).
+	  Mochi patch: a top-only screen layout shows the touch screen while the
+	  joystick stylus cursor is in use.

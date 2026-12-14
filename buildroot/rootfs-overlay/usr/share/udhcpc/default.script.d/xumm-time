@@ -1,0 +1,5 @@
+#!/bin/sh
+# udhcpc hook: first lease of the boot -> set the clock over NTP (in the background)
+case "$1" in
+  bound|renew) /usr/share/xumm/wifi.sh time > /dev/null 2>&1 & ;;
+esac

@@ -1,0 +1,3 @@
+# Firmware project: scripts run under busybox sh on the device and files are
+# copied byte-for-byte into images. Never let git rewrite line endings.
+* -text

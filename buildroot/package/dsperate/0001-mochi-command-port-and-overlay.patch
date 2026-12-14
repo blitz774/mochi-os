@@ -1,0 +1,332 @@
+Mochi: RetroArch-compatible UDP commands (MOCHI_CMD_PORT) so the Mochi in-game menu
+drives DSperate, and the Mochi menu picture (/tmp/mochi-overlay) blended over the
+frame before it is turned onto the panel.
+
+--- a/src/frontend/sdl/main.cpp	2026-12-07 21:46:16.000000000 -0500
++++ b/src/frontend/sdl/main.cpp	2026-12-08 10:51:26.289707436 -0500
+@@ -40,6 +40,10 @@
+ #include "net/slirp_driver.h"
+ #include <arpa/inet.h>
+ #endif
++#include <sys/socket.h>
++#include <netinet/in.h>
++#include <arpa/inet.h>
++namespace ds::sdl { bool mochi_overlay_changed(); }   // Mochi (display.cpp)
+ #include "audio.h"
+ #include "config.h"
+ #include "display.h"
+@@ -749,6 +753,45 @@
+   if (!o.listed) o.images.pop_back();
+ }
+ 
++// Mochi: RetroArch-compatible network commands on 127.0.0.1:<MOCHI_CMD_PORT> (UDP), so
++// Mochi's own in-game menu (the launcher's gwatch, drawn over the game through
++// /tmp/mochi-overlay, see display.cpp) drives DSperate the way it drives RetroArch. Only
++// when MOCHI_CMD_PORT is set. Slot files: MOCHI_STATE_BASE[<n>] (+ .png); slot -1 = the
++// auto state, its picture at MOCHI_AUTO_PNG.
++namespace mochi {
++int sock = -1;
++bool tried = false;
++bool recv_cmd(std::string& cmd, sockaddr_in& from) {
++  if (!tried) {
++    tried = true;
++    const char* e = std::getenv("MOCHI_CMD_PORT");
++    if (!e || !*e) return false;
++    sock = socket(AF_INET, SOCK_DGRAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
++    sockaddr_in a{};
++    a.sin_family = AF_INET;
++    a.sin_port = htons(static_cast<uint16_t>(std::atoi(e)));
++    a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
++    if (sock >= 0 && bind(sock, reinterpret_cast<sockaddr*>(&a), sizeof a) < 0) {
++      std::fprintf(stderr, "mochi: command port %s: %s\n", e, std::strerror(errno));
++      close(sock);
++      sock = -1;
++    } else if (sock >= 0) std::fprintf(stderr, "mochi: commands on 127.0.0.1:%s\n", e);
++  }
++  if (sock < 0) return false;
++  char b[256];
++  socklen_t fl = sizeof from;
++  ssize_t n = recvfrom(sock, b, sizeof b - 1, 0, reinterpret_cast<sockaddr*>(&from), &fl);
++  if (n <= 0) return false;
++  while (n > 0 && (b[n - 1] == '\n' || b[n - 1] == '\r' || b[n - 1] == ' ')) --n;
++  cmd.assign(b, static_cast<size_t>(n));
++  return true;
++}
++void reply(const sockaddr_in& to, const std::string& r) {
++  if (sock >= 0) sendto(sock, r.data(), r.size(), 0, reinterpret_cast<const sockaddr*>(&to), sizeof to);
++}
++std::string env(const char* k) { const char* v = std::getenv(k); return v ? v : ""; }
++} // namespace mochi
++
+ std::string state_path(NDS&, const std::string& dir, int slot) {
+   return dir + "/" + g_state_key + "." + std::to_string(slot) + ".dss";
+ }
+@@ -3496,6 +3539,7 @@
+   // Same deferral, opposite reason: a screenshot wants the unadorned
+   // picture, taken from fb_ after one deliberately unscaled frame.
+   bool shot_pending = false;
++  bool mochi_redraw = false;   // Mochi: the paused screen needs the menu picture again
+   bool shot_raw = false;   // shot_pending under colour correction: waiting on Gpu::raw_frame
+   // Slot kAutoSlot is the auto state, which the slot page lists for deletion.
+   auto slot_path = [&](int i) { return i == Menu::kAutoSlot ? auto_state_path(nds, session.states_dir) : state_path(nds, session.states_dir, i); };
+@@ -4961,6 +5005,70 @@
+       net_toast(net_live ? tr("PLAYER JOINED") : tr("PLAYER LEFT"), net_live ? tr("SAVE STATES ARE OFF") : tr("SAVE STATES ARE BACK"), TOAST_INFO_FRAMES);
+     }
+ #endif
++    // Mochi: commands from its in-game menu (namespace mochi above)
++    if (paused && ds::sdl::mochi_overlay_changed()) mochi_redraw = true;
++    for (std::string mc;;) {
++      sockaddr_in mfrom{};
++      if (!mochi::recv_cmd(mc, mfrom)) break;
++      if (mc == "GET_STATUS") {
++        mochi::reply(mfrom, std::string("GET_STATUS ") + (paused ? "PAUSED" : "PLAYING") + " nds," + mochi::env("MOCHI_GAME") + ",crc32=0\n");
++      } else if (mc == "PAUSE_TOGGLE") {
++        if (!menu.open()) { set_paused(!paused); mochi_redraw = true; }
++      } else if (mc == "QUIT") {
++        g_signalled = 1;   // as SIGTERM: battery save + auto state, then exit 0
++      } else if (mc == "FAST_FORWARD") {
++        if (!net_live) ff_toggle = !ff_toggle;
++      } else if (mc == "SCREENSHOT") {
++        shot_pending = true;
++      } else if (mc.compare(0, 9, "SHOW_MSG ") == 0) {
++        show_slot(mc.substr(9));
++      } else if (mc == "MOCHI_FRAMES") {
++        char r[96];
++        std::snprintf(r, sizeof r, "MOCHI_FRAMES %llu %.3f", static_cast<unsigned long long>(nds.frame_count), 59.8261);
++        mochi::reply(mfrom, r);
++      } else if (mc.compare(0, 16, "MOCHI_SAVE_SLOT ") == 0 || mc.compare(0, 16, "MOCHI_LOAD_SLOT ") == 0) {
++        const bool save = mc[6] == 'S';
++        const long n = std::strtol(mc.c_str() + 16, nullptr, 10);
++        const std::string base = mochi::env("MOCHI_STATE_BASE");
++        std::string path, png;
++        if (n < 0) { path = auto_state_path(nds, session.states_dir); png = mochi::env("MOCHI_AUTO_PNG"); }
++        else { path = base + (n > 0 ? std::to_string(n) : std::string()); png = path + ".png"; }
++        bool ok = false;
++        if (net_live || save_readonly || base.empty()) ok = false;
++        else if (save) {
++          ok = save_state_file(nds, path, display.current_layout());
++          if (ok) {
++            flush_save();
++            if (!png.empty()) write_png(nds, png, display.current_layout());
++          }
++        } else if (!log.writing()) {
++          flush_save();
++          ok = load_state_file(nds, path, loaded_layout, got_layout);
++          if (ok) {
++            nds.io.wifi.retell_transport();
++            session.refresh_analog(nds, cfg);
++            apply_loaded_layout();
++            audio.clear();
++            pacer.reset();
++            fs_debt_ms = 0;
++            flush_save();
++            mochi_redraw = true;
++          }
++        }
++        std::fprintf(stderr, "mochi: %s slot %ld: %s\n", save ? "save" : "load", n, ok ? "ok" : "failed");
++        mochi::reply(mfrom, std::string(save ? "MOCHI_SAVE_SLOT " : "MOCHI_LOAD_SLOT ") + std::to_string(n) + (ok ? " 1" : " 0"));
++      } else if (mc == "RESET") {
++        std::fprintf(stderr, "mochi: reset\n");
++        flush_save();
++#if DSPERATE_JIT
++        if (jit) ds::jit::flush_all();
++#endif
++        nds.reset();
++        if (!boot_firmware || nds.dsi) nds.setup_direct_boot();
++        nds.io.wifi.retell_transport();
++        mochi_redraw = true;
++      }
++    }
+     for (ds::sdl::Action a : input.take_actions()) {
+       using A = ds::sdl::Action;
+       switch (a) {
+@@ -5070,7 +5178,8 @@
+       if (leds_live) host_leds.set_low(nds.io.battery_low());
+       update_volume();
+       update_jack();
+-      if (menu.open() && (menu_dirty || menu.dirty())) {
++      if ((menu.open() && (menu_dirty || menu.dirty())) || mochi_redraw) {
++        mochi_redraw = false;
+         menu_dirty = false;
+         menu.clear_dirty();
+         // Dual-window: `display` is opened with only_screen 0, so it's the
+@@ -5081,16 +5190,16 @@
+         const u32* fb[2];
+         for (int i = 0; i < 2; ++i) {
+           std::memcpy(menu_fb[i].data(), src[i], menu_fb[i].size() * 4);
+-          ds::sdl::dim_framebuffer(menu_fb[i].data(), static_cast<u32>(menu_fb[i].size()));
++          if (menu.open()) ds::sdl::dim_framebuffer(menu_fb[i].data(), static_cast<u32>(menu_fb[i].size()));
+           fb[i] = menu_fb[i].data();
+         }
+         // Where panel pixels are writable, drawn there directly. Otherwise
+         // a 256x192 scratch goes through the scaler like a frame.
+         const bool on_canvas = display.canvas_capable();
+-        if (!on_canvas) menu.draw(ds_canvas(menu_fb[menu_screen].data()));
++        if (!on_canvas && menu.open()) menu.draw(ds_canvas(menu_fb[menu_screen].data()));
+         // Without dumps: what is missing, on the screen the list is not on.
+         // A dump that failed to load put every part on the stand-ins: that one is named, not "needed".
+-        if (no_firmware)
++        if (no_firmware && menu.open())
+           ds::sdl::draw_notice(ds_canvas(menu_fb[1 - menu_screen].data()), tr("NO VALID FIRMWARE"),
+                                !bios_error.empty() ? (bios_error.find("firmware") != std::string::npos ? tr("FIRMWARE IS BAD") : tr("DS BIOS IS BAD"))
+                                : !nds.bios_native && nds.firmware_synthetic ? tr("BIOS AND FW NEEDED")
+@@ -5107,7 +5216,7 @@
+           display.finish_views();
+           if (dual_window) display2.finish_views();
+           ds::sdl::Display::CanvasView cv;
+-          if (on_canvas && display.canvas(cv)) {
++          if (on_canvas && menu.open() && display.canvas(cv)) {
+             menu.draw(ds::sdl::Canvas{cv.px, cv.pitch, cv.w, cv.h});
+             display.note_canvas_draw_all();
+           }
+@@ -5120,7 +5229,7 @@
+           set_scale_targets(target, false);
+         } else {
+           ds::sdl::Display::CanvasView cv;
+-          if (on_canvas && display.canvas(cv)) {
++          if (on_canvas && menu.open() && display.canvas(cv)) {
+             menu.draw(ds::sdl::Canvas{cv.px, cv.pitch, cv.w, cv.h});
+             display.note_canvas_draw_all();
+           }
+@@ -5150,6 +5259,21 @@
+     if (menu_over_live) { pump_menu(); menu_dirty = menu_dirty || menu.dirty(); }
+     input.set_analog_patch(nds.analog_patch);
+     input.update_stylus();
++    // Mochi: touch peek. With one screen up showing the top, using the pen (right stick,
++    // R2/R3) brings up the bottom screen, where the pen is; it goes back to the top when
++    // the pen hides again (pad.stylus_hide idle frames). Not stored as the game's layout.
++    {
++      static bool mochi_peek = false;
++      const bool pen = input.stylus_visible();
++      Disp::Layout pl = display.current_layout();
++      const bool one = !dual_window && pl.mode == Disp::Mode::Single;
++      if (pen && !mochi_peek && one && pl.primary == 0) {
++        pl.primary = 1; display.set_layout(pl); apply_visibility(); mochi_peek = true;
++      } else if (!pen && mochi_peek) {
++        if (one && pl.primary == 1) { pl.primary = 0; display.set_layout(pl); apply_visibility(); }
++        mochi_peek = false;
++      }
++    }
+     ds::input::Frame in = input.frame();
+     // A motion accessory feels the handheld (or the stick) as it is now. Not in
+     // the input log: a replay holds the console flat.
+--- a/src/frontend/sdl/display.cpp	2026-12-07 21:46:16.000000000 -0500
++++ b/src/frontend/sdl/display.cpp	2026-12-08 10:51:26.290090863 -0500
+@@ -4,6 +4,10 @@
+ #include "display_wl.h"
+ #include "present_thread.h"
+ 
++#include <unistd.h>
++#include <sys/stat.h>
++#include <sys/mman.h>
++#include <fcntl.h>
+ #include <algorithm>
+ #include <cmath>
+ #include <cstdio>
+@@ -100,6 +104,71 @@
+ 
+ } // namespace
+ 
++// Mochi: its in-game menu and notices, drawn by the launcher's gwatch into
++// /tmp/mochi-overlay (header "MOVL", seq, w, h, visible, front, pad[2]; then two
++// premultiplied RGBA buffers, top row first), blended over the landscape frame before it
++// is turned onto the panel. Only the rows the picture covers are touched.
++struct MochiOvlHdr { char magic[4]; uint32_t seq, w, h, visible, front, pad[2]; };
++static const MochiOvlHdr* mochi_ovl = nullptr;
++static size_t mochi_ovl_size = 0;
++static unsigned mochi_ovl_tries = 0;
++static uint32_t mochi_seen_seq = 0, mochi_rows_seq = 0;
++static int mochi_y0 = 0, mochi_y1 = -1;
++static void mochi_ovl_open() {
++  if (mochi_ovl || (mochi_ovl_tries++ % 60)) return;   // looked for about once a second
++  const int fd = open("/tmp/mochi-overlay", O_RDONLY | O_CLOEXEC);
++  if (fd < 0) return;
++  struct stat st;
++  if (!fstat(fd, &st) && st.st_size > static_cast<off_t>(sizeof(MochiOvlHdr))) {
++    void* m = mmap(nullptr, static_cast<size_t>(st.st_size), PROT_READ, MAP_SHARED, fd, 0);
++    if (m != MAP_FAILED) {
++      if (!std::memcmp(m, "MOVL", 4)) { mochi_ovl = static_cast<const MochiOvlHdr*>(m); mochi_ovl_size = static_cast<size_t>(st.st_size); }
++      else munmap(m, static_cast<size_t>(st.st_size));
++    }
++  }
++  close(fd);
++}
++static bool mochi_blend(u32* px, int pitch, int w, int h) {
++  mochi_ovl_open();
++  const MochiOvlHdr* o = mochi_ovl;
++  if (!o || !o->visible || static_cast<int>(o->w) != w || static_cast<int>(o->h) != h) return false;
++  if (sizeof(MochiOvlHdr) + 2 * static_cast<size_t>(w) * h * 4 > mochi_ovl_size) return false;
++  const uint32_t seq = o->seq;
++  const u8* src = reinterpret_cast<const u8*>(o + 1) + static_cast<size_t>(o->front & 1) * w * h * 4;
++  if (seq != mochi_rows_seq) {
++    mochi_rows_seq = seq; mochi_y0 = h; mochi_y1 = -1;
++    for (int y = 0; y < h; ++y) {
++      const u8* r = src + static_cast<size_t>(y) * w * 4;
++      for (int x = 0; x < w; ++x) if (r[x * 4 + 3]) { if (y < mochi_y0) mochi_y0 = y; mochi_y1 = y; break; }
++    }
++  }
++  for (int y = mochi_y0; y <= mochi_y1; ++y) {
++    const u8* sp = src + static_cast<size_t>(y) * w * 4;
++    u32* d = px + static_cast<size_t>(y) * pitch;
++    for (int x = 0; x < w; ++x, sp += 4) {
++      const u32 a = sp[3];
++      if (!a) continue;
++      const u32 c = d[x], ia = 255 - a;
++      u32 r = sp[0] + (((c >> 16) & 255) * ia + 127) / 255;
++      u32 g = sp[1] + (((c >> 8) & 255) * ia + 127) / 255;
++      u32 b = sp[2] + ((c & 255) * ia + 127) / 255;
++      if (r > 255) r = 255;
++      if (g > 255) g = 255;
++      if (b > 255) b = 255;
++      d[x] = 0xFF000000u | (r << 16) | (g << 8) | b;
++    }
++  }
++  return mochi_y1 >= mochi_y0;
++}
++bool mochi_overlay_changed() {
++  mochi_ovl_open();
++  if (!mochi_ovl) return false;
++  const uint32_t s = mochi_ovl->seq;
++  if (s == mochi_seen_seq) return false;
++  mochi_seen_seq = s;
++  return true;
++}
++
+ void Display::rotate_out(u32* dst, u32 dst_pitch) const {
+   const u32* src = stage_.data();
+   const int lw = scaled_w_, lh = scaled_h_, dp = static_cast<int>(dst_pitch);
+@@ -1158,6 +1227,9 @@
+     draw(fb);
+     return;
+   }
++  // Mochi: its menu picture over the frame (marked drawn, so the next frame clears it)
++  if (rot_ && phys_px_ && mochi_blend(stage_.data(), scaled_w_, scaled_w_, scaled_h_))
++    canvas_drawn_ = SDL_Rect{0, 0, scaled_w_, scaled_h_};
+   // Remember what was drawn to this buffer, so its next use clears it back out.
+   const int idx = rot_ ? 0 : out_frame_ && out_ ? out_->current() : 0;
+   if (idx >= 0 && idx < kMaxBufs) canvas_prev_[idx] = canvas_drawn_;
+--- a/src/frontend/sdl/input.cpp	2026-12-07 21:46:16.000000000 -0500
++++ b/src/frontend/sdl/input.cpp	2026-12-08 10:51:26.289956891 -0500
+@@ -863,7 +863,21 @@
+   const double sdx = stylus_chord_down_ ? axis(dstick_x_) : 0.0, sdy = stylus_chord_down_ ? axis(dstick_y_) : 0.0;
+   // An analog patch has the pen's stick unless stylus_hold is held.
+   const bool pen_stick = !analog_claims(stylus_axis_) || pen_borrows_stick();
+-  const double px = pen_stick ? axis(stylus_x_) : 0.0, py = pen_stick ? axis(stylus_y_) : 0.0;
++  // Mochi: the pen's stick calibrated for the XU Mini M. Its driver already centres the
++  // stick and removes jitter, and reaches full scale at about half a push; the shared
++  // 37 % per-axis deadzone made the pen jump to a third of its speed and never move
++  // slowly. Here: a small round deadzone, speed rising from 0 with the square of the
++  // push (slow, precise moves), full speed a little before the edge, direction kept.
++  double px = 0.0, py = 0.0;
++  if (pen_stick) {
++    const double x = stylus_x_ / 32767.0, y = stylus_y_ / 32767.0, m = std::sqrt(x * x + y * y);
++    constexpr double kDead = 0.08, kFull = 0.85;
++    if (m > kDead) {
++      const double t = std::min(1.0, (m - kDead) / (kFull - kDead));
++      px = x * t * t / m;
++      py = y * t * t / m;
++    }
++  }
+   const double dx = (px + ddx + sdx) * stylus_speed_, dy = (py + ddy + sdy) * stylus_speed_;
+   if (dx != 0 || dy != 0 || stylus_down_) stylus_idle_ = 0; else if (stylus_idle_ < (1 << 30)) ++stylus_idle_;
+   stylus_fx_ += dx;

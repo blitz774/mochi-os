@@ -1,0 +1,8 @@
+config BR2_PACKAGE_LIBRETRO_PPSSPP
+	bool "libretro-ppsspp"
+	depends on BR2_INSTALL_LIBSTDCPP
+	depends on BR2_PACKAGE_MESA3D_OPENGL_ES
+	help
+	  PPSSPP (PSP) as a libretro core, GLES renderer, ARM64 JIT.
+	  Installs ppsspp_libretro.so and the PPSSPP assets
+	  (/usr/share/xumm/ppsspp/PPSSPP, copied to the card's bios/ on first use).

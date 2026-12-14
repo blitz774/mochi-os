@@ -1,0 +1,27 @@
+Mochi: let the RAM leave the bootloader's 333 MHz (px30_dmc, up to 786 MHz)
+
+--- a/arch/arm64/boot/dts/rockchip/rk3326-magicx-xu-mini-m.dts	2026-12-13 09:07:48.286285062 -0500
++++ b/arch/arm64/boot/dts/rockchip/rk3326-magicx-xu-mini-m.dts	2026-12-13 09:07:48.291104577 -0500
+@@ -107,3 +107,22 @@
+ };
+ 
+ 
++
++/*
++ * Mochi: memory clock scaling. The bootloader starts the RAM at 333 MHz ("DDR V1.15 ...
++ * 333MHz") and nothing raised it: every game ran on a fraction of the memory bandwidth
++ * the GPU and CPU share. The stock system ran 528 MHz, up to 666-786 MHz under load. The
++ * switch itself is done by the stock BL31 (px30_dmc). 786 MHz at 1.1 V is the stock device
++ * tree's own entry; the faster "turbo" rates plumOS tried are past the RAM's rating.
++ */
++&dmc {
++	center-supply = <&vdd_logic>;
++	status = "okay";
++};
++
++&dmc_opp_table {
++	opp-786000000 {
++		opp-hz = /bits/ 64 <786000000>;
++		opp-microvolt = <1100000>;
++	};
++};

@@ -1,0 +1,6 @@
+config BR2_PACKAGE_XUMM_CHEATS
+	bool "xumm-cheats"
+	help
+	  Cheat lists (.cht) from libretro-database for the systems xumm runs,
+	  installed to /usr/share/xumm/cheats/<system>/. The launcher matches a
+	  game to its list by fuzzy name and writes RetroArch's per-game file.

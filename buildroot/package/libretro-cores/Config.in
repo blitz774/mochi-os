@@ -1,0 +1,5 @@
+config BR2_PACKAGE_LIBRETRO_CORES
+	bool "libretro-cores"
+	help
+	  xumm starter cores: fceumm (NES), snes9x2010 (SNES), gambatte (GB/GBC),
+	  gpsp (GBA), picodrive (MD/SMS/GG), pcsx_rearmed (PS1).

@@ -1,0 +1,8 @@
+# build output (card images, preview screenshots)
+out/
+__pycache__/
+*.pyc
+# never commit stock firmware images
+*.img
+*.img.xz
+*.img.zip

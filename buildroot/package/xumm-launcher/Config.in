@@ -1,0 +1,5 @@
+config BR2_PACKAGE_XUMM_LAUNCHER
+	bool "xumm-launcher"
+	depends on BR2_PACKAGE_SDL2 && BR2_PACKAGE_SDL2_TTF
+	help
+	  xumm Switch-style Home launcher (launcher/ in this repository).

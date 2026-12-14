@@ -1,0 +1,19 @@
+--- a/mupen64plus-core/src/main/main.c	2026-12-13 10:22:36.058602741 -0500
++++ b/mupen64plus-core/src/main/main.c	2026-12-13 10:22:36.068163296 -0500
+@@ -877,11 +877,12 @@
+     if (count_per_op <= 0)
+         count_per_op = ROM_SETTINGS.countperop;
+ 
+-    {   /* Mochi: games on the default timing (2) run at 3 = a third fewer CPU
+-         * instructions per frame; games the ROM database pins (1, 3) keep theirs */
++    {   /* Mochi: "fast" runs every game one step lighter: the default timing (2) at 3,
++         * games the ROM database pins to 1 (twice the CPU work of
++         * a normal game) at 2, the usual timing. mochi_countperop_v2 */
+         extern int mochi_countperop_fast;
+-        if (mochi_countperop_fast && count_per_op == 2)
+-            count_per_op = 3;
++        if (mochi_countperop_fast && count_per_op >= 1 && count_per_op <= 2)
++            count_per_op += 1;
+     }
+ 
+     if (count_per_op_denom_pot > 20)

@@ -1,0 +1,11 @@
+config BR2_PACKAGE_DSPERATE
+	bool "dsperate"
+	depends on BR2_INSTALL_LIBSTDCPP
+	select BR2_PACKAGE_SDL2
+	help
+	  DSperate: a Nintendo DS emulator (GPL-3.0) that reimplements DraStic's
+	  ARM64 recompiler and NEON rendering, built for weak ARM handhelds.
+	  Mochi's DS emulator: SDL2 on KMS/DRM, turns its own picture onto the
+	  portrait panel (DS_ROTATE), own pause menu, resume state on SIGTERM.
+
+	  https://github.com/beebono/DSperate

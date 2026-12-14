@@ -1,0 +1,308 @@
+Mochi: RetroArch-compatible UDP commands (MOCHI_CMD_PORT) so the Mochi in-game menu
+drives standalone PPSSPP (pause, save/load slots, resume point, quit, speed), and the
+Mochi menu picture (/tmp/mochi-overlay) blended over each frame before the swap.
+
+--- a/SDL/SDLMain.cpp	2026-05-16 08:31:51.000000000 -0400
++++ b/SDL/SDLMain.cpp	2026-12-08 11:55:20.834970310 -0500
+@@ -63,6 +63,14 @@
+ #include "Common/Thread/ThreadUtil.h"
+ #include "Common/StringUtils.h"
+ #include "Core/System.h"
++#include "Core/SaveState.h"
++#include "Core/Screenshot.h"
++#include "Core/HW/Display.h"
++#include "Common/TimeUtil.h"
++#include <sys/socket.h>
++#include <netinet/in.h>
++#include <arpa/inet.h>
++#include <atomic>
+ #include "Core/Core.h"
+ #include "Core/Config.h"
+ #include "Core/ConfigValues.h"
+@@ -92,6 +100,107 @@
+ GlobalUIState GetUIState();
+ 
+ static bool g_QuitRequested = false;
++
++// Mochi: RetroArch-compatible network commands on 127.0.0.1:<MOCHI_CMD_PORT> (UDP), so the
++// Mochi in-game menu (the launcher's gwatch, drawn over the game through /tmp/mochi-overlay,
++// see SDLGLGraphicsContext.cpp) drives PPSSPP the way it drives RetroArch. Only when
++// MOCHI_CMD_PORT is set. Slot files: MOCHI_STATE_BASE[<n>] (+ .png); slot -1 = the resume
++// point MOCHI_AUTO_STATE, its picture MOCHI_AUTO_PNG.
++namespace mochi {
++static int sock = -1;
++static bool tried = false;
++static bool paused = false;
++static double pause_req = 0;                 // a pause asked for: the picture comes first
++static std::atomic<bool> shot_done{false};
++static const char *const kPauseShot = "/tmp/mochi-psp-pause.png";
++static bool recv_cmd(std::string &cmd, sockaddr_in &from) {
++	if (!tried) {
++		tried = true;
++		const char *e = getenv("MOCHI_CMD_PORT");
++		if (!e || !*e) return false;
++		sock = socket(AF_INET, SOCK_DGRAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
++		sockaddr_in a{};
++		a.sin_family = AF_INET;
++		a.sin_port = htons((uint16_t)atoi(e));
++		a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
++		if (sock >= 0 && bind(sock, (sockaddr *)&a, sizeof a) < 0) {
++			fprintf(stderr, "mochi: command port %s: %s\n", e, strerror(errno));
++			close(sock);
++			sock = -1;
++		} else if (sock >= 0) fprintf(stderr, "mochi: commands on 127.0.0.1:%s\n", e);
++	}
++	if (sock < 0) return false;
++	char b[256];
++	socklen_t fl = sizeof from;
++	ssize_t n = recvfrom(sock, b, sizeof b - 1, 0, (sockaddr *)&from, &fl);
++	if (n <= 0) return false;
++	while (n > 0 && (b[n - 1] == '\n' || b[n - 1] == '\r' || b[n - 1] == ' ')) --n;
++	cmd.assign(b, (size_t)n);
++	return true;
++}
++static void reply(const sockaddr_in &to, const std::string &r) {
++	if (sock >= 0) sendto(sock, r.data(), r.size(), 0, (const sockaddr *)&to, sizeof to);
++}
++static std::string env(const char *k) { const char *v = getenv(k); return v ? v : ""; }
++static void poll() {
++	// a pause: the frame on screen is captured first (the save slots' pictures), then the
++	// emulator stops; without a picture within 0.4 s it stops anyway
++	if (pause_req > 0 && (shot_done || time_now_d() - pause_req > 0.4)) {
++		Core_Break(BreakReason::UIPause);
++		pause_req = 0;
++	}
++	std::string mc;
++	sockaddr_in from{};
++	while (recv_cmd(mc, from)) {
++		if (mc == "GET_STATUS") {
++			reply(from, std::string("GET_STATUS ") + (paused ? "PAUSED" : "PLAYING") + " psp," + env("MOCHI_GAME") + ",crc32=0\n");
++		} else if (mc == "PAUSE_TOGGLE") {
++			if (!paused) {
++				paused = true;
++				shot_done = false;
++				File::Delete(Path(kPauseShot));
++				pause_req = time_now_d();
++				ScheduleScreenshot(Path(kPauseShot), ScreenshotFormat::PNG, ScreenshotType::Display, 1,
++				                   [](ScreenshotResult) { shot_done = true; });
++			} else {
++				paused = false;
++				pause_req = 0;
++				Core_Resume();
++			}
++		} else if (mc == "QUIT") {
++			g_QuitRequested = true;            // gwatch saved the resume point first
++		} else if (mc == "FAST_FORWARD") {
++			PSP_CoreParameter().fastForward = !PSP_CoreParameter().fastForward;
++		} else if (mc == "RESET") {
++			System_PostUIMessage(UIMessage::REQUEST_GAME_RESET);
++		} else if (mc == "MOCHI_FRAMES") {
++			char r[96];
++			snprintf(r, sizeof r, "MOCHI_FRAMES %llu %.3f", (unsigned long long)(unsigned)__DisplayGetVCount(), 59.94);
++			reply(from, r);
++		} else if (mc.compare(0, 16, "MOCHI_SAVE_SLOT ") == 0 || mc.compare(0, 16, "MOCHI_LOAD_SLOT ") == 0) {
++			const bool save = mc[6] == 'S';
++			const long n = strtol(mc.c_str() + 16, nullptr, 10);
++			const std::string base = env("MOCHI_STATE_BASE");
++			const std::string path = n < 0 ? env("MOCHI_AUTO_STATE") : base + (n > 0 ? std::to_string(n) : std::string());
++			const std::string png = n < 0 ? env("MOCHI_AUTO_PNG") : path + ".png";
++			const std::string tag = std::string(save ? "MOCHI_SAVE_SLOT " : "MOCHI_LOAD_SLOT ") + std::to_string(n);
++			if (base.empty() || path.empty()) { reply(from, tag + " 0"); continue; }
++			const bool was_paused = paused;
++			auto done = [from, tag, png, save, was_paused](SaveState::Status st, std::string_view) {
++				const bool ok = st == SaveState::Status::SUCCESS;
++				if (ok && save && !png.empty()) {
++					if (was_paused && File::Exists(Path(kPauseShot))) File::Copy(Path(kPauseShot), Path(png));
++					else ScheduleScreenshot(Path(png), ScreenshotFormat::PNG, ScreenshotType::Display, 1, nullptr);
++				}
++				fprintf(stderr, "mochi: %s: %s\n", tag.c_str(), ok ? "ok" : "failed");
++				reply(from, tag + (ok ? " 1" : " 0"));
++			};
++			if (save) SaveState::Save(Path(path), -1, done);
++			else SaveState::Load(Path(path), -1, done);
++		}
++	}
++}
++}  // namespace mochi
+ static bool g_RestartRequested = false;
+ 
+ static int g_DesktopWidth = 0;
+@@ -1843,6 +1952,7 @@
+ 				ProcessSDLEvent(window, event, &inputTracker);
+ 			}
+ 		}
++		mochi::poll();                         // Mochi: its in-game menu's commands
+ 		if (g_QuitRequested || g_RestartRequested)
+ 			break;
+ 		if (emuThreadState == (int)EmuThreadState::DISABLED) {
+--- a/SDL/SDLGLGraphicsContext.cpp	2026-05-16 08:31:51.000000000 -0400
++++ b/SDL/SDLGLGraphicsContext.cpp	2026-12-08 11:55:20.835072632 -0500
+@@ -11,6 +11,160 @@
+ #include "Core/Config.h"
+ #include "Core/ConfigValues.h"
+ #include "Core/System.h"
++#include "Common/GPU/OpenGL/GLCommon.h"
++
++// Mochi: its in-game menu and notices, drawn by the launcher's gwatch into /tmp/mochi-overlay
++// (header "MOVL", seq, w, h, visible, front, pad[2]; then two premultiplied RGBA buffers, top
++// row first, landscape), blended over the finished frame and turned for the portrait panel
++// the same way Mochi's RetroArch patch turns it (MOCHI_ROTATE, 90 by default). Every GL
++// state touched is put back, so PPSSPP's own renderer never notices.
++#include <sys/mman.h>
++#include <sys/stat.h>
++#include <fcntl.h>
++#include <unistd.h>
++namespace {
++struct MochiOvl { char magic[4]; uint32_t seq, w, h, visible, front, pad[2]; };
++const MochiOvl *g_mochiOvl = nullptr;
++size_t g_mochiOvlSize = 0;
++unsigned g_mochiTries = 0;
++uint32_t g_mochiSeq = 0;
++GLuint g_mochiTex = 0, g_mochiProg = 0;
++GLint g_mochiLoc = -1;
++void MochiOvlOpen() {
++	if (g_mochiOvl || (g_mochiTries++ % 60)) return;    // looked for about once a second
++	int fd = open("/tmp/mochi-overlay", O_RDONLY | O_CLOEXEC);
++	if (fd < 0) return;
++	struct stat st;
++	if (!fstat(fd, &st) && st.st_size > (off_t)sizeof(MochiOvl)) {
++		void *m = mmap(nullptr, (size_t)st.st_size, PROT_READ, MAP_SHARED, fd, 0);
++		if (m != MAP_FAILED) {
++			if (!memcmp(m, "MOVL", 4)) { g_mochiOvl = (const MochiOvl *)m; g_mochiOvlSize = (size_t)st.st_size; }
++			else munmap(m, (size_t)st.st_size);
++		}
++	}
++	close(fd);
++}
++GLuint MochiShader(GLenum type, const char *src) {
++	GLuint s = glCreateShader(type);
++	glShaderSource(s, 1, &src, nullptr);
++	glCompileShader(s);
++	return s;
++}
++void MochiOverlayPresent(SDL_Window *win) {
++	MochiOvlOpen();
++	const MochiOvl *o = g_mochiOvl;
++	if (!o || !o->visible || !o->w || !o->h || sizeof(MochiOvl) + 2 * (size_t)o->w * o->h * 4 > g_mochiOvlSize) return;
++	int w = 0, h = 0;
++	SDL_GL_GetDrawableSize(win, &w, &h);
++	if (w <= 0 || h <= 0) return;
++	static const char *vs = "attribute vec2 mp; attribute vec2 mt; varying vec2 mv;\n"
++	                        "void main() { mv = mt; gl_Position = vec4(mp, 0.0, 1.0); }\n";
++	static const char *fs = "#ifdef GL_ES\nprecision mediump float;\n#endif\n"
++	                        "varying vec2 mv; uniform sampler2D ms;\n"
++	                        "void main() { gl_FragColor = texture2D(ms, mv); }\n";
++	static const GLfloat pos[8] = { -1.0f, -1.0f, 1.0f, -1.0f, -1.0f, 1.0f, 1.0f, 1.0f };
++	const char *re = getenv("MOCHI_ROTATE");
++	const int deg = re ? atoi(re) : 90;
++	GLfloat tc[8];
++	for (int i = 0; i < 4; i++) {
++		float x = pos[2 * i], y = pos[2 * i + 1], u, v;
++		if (h > w && deg == 90) { u = (1.0f - y) * 0.5f; v = (x + 1.0f) * 0.5f; }
++		else if (h > w)        { u = (1.0f + y) * 0.5f; v = (1.0f - x) * 0.5f; }
++		else                   { u = (x + 1.0f) * 0.5f; v = (y + 1.0f) * 0.5f; }
++		tc[2 * i] = u; tc[2 * i + 1] = 1.0f - v;        // the overlay is stored top row first
++	}
++	// what PPSSPP had set
++	GLint prog = 0, tex = 0, atex = 0, abuf = 0, fbo = 0, vp[4], align = 4, rowlen = 0, vao = 0;
++	GLint bsrc = 0, bdst = 0, bsrca = 0, bdsta = 0, beq = 0, beqa = 0;
++	GLboolean cmask[4];
++	glGetIntegerv(GL_CURRENT_PROGRAM, &prog);
++	glGetIntegerv(GL_ACTIVE_TEXTURE, &atex);
++	glActiveTexture(GL_TEXTURE0);
++	glGetIntegerv(GL_TEXTURE_BINDING_2D, &tex);
++	glGetIntegerv(GL_ARRAY_BUFFER_BINDING, &abuf);
++	glGetIntegerv(GL_FRAMEBUFFER_BINDING, &fbo);
++	glGetIntegerv(GL_VIEWPORT, vp);
++	glGetIntegerv(GL_UNPACK_ALIGNMENT, &align);
++	glGetIntegerv(GL_BLEND_SRC_RGB, &bsrc); glGetIntegerv(GL_BLEND_DST_RGB, &bdst);
++	glGetIntegerv(GL_BLEND_SRC_ALPHA, &bsrca); glGetIntegerv(GL_BLEND_DST_ALPHA, &bdsta);
++	glGetIntegerv(GL_BLEND_EQUATION_RGB, &beq); glGetIntegerv(GL_BLEND_EQUATION_ALPHA, &beqa);
++	glGetBooleanv(GL_COLOR_WRITEMASK, cmask);
++	const bool es3 = gl_extensions.GLES3;
++	if (es3) {
++		glGetIntegerv(GL_UNPACK_ROW_LENGTH, &rowlen);
++		glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &vao);
++		glBindVertexArray(0);
++	}
++	const GLboolean blend = glIsEnabled(GL_BLEND), scissor = glIsEnabled(GL_SCISSOR_TEST),
++	                depth = glIsEnabled(GL_DEPTH_TEST), cull = glIsEnabled(GL_CULL_FACE),
++	                stencil = glIsEnabled(GL_STENCIL_TEST);
++
++	if (!g_mochiProg) {
++		g_mochiProg = glCreateProgram();
++		glAttachShader(g_mochiProg, MochiShader(GL_VERTEX_SHADER, vs));
++		glAttachShader(g_mochiProg, MochiShader(GL_FRAGMENT_SHADER, fs));
++		glBindAttribLocation(g_mochiProg, 14, "mp");
++		glBindAttribLocation(g_mochiProg, 15, "mt");
++		glLinkProgram(g_mochiProg);
++		g_mochiLoc = glGetUniformLocation(g_mochiProg, "ms");
++	}
++	if (!g_mochiTex) {
++		glGenTextures(1, &g_mochiTex);
++		glBindTexture(GL_TEXTURE_2D, g_mochiTex);
++		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
++		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
++		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
++		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
++		g_mochiSeq = o->seq - 1;
++	}
++	glBindTexture(GL_TEXTURE_2D, g_mochiTex);
++	if (o->seq != g_mochiSeq) {                         // a new picture
++		g_mochiSeq = o->seq;
++		const uint8_t *px = (const uint8_t *)(o + 1) + (size_t)(o->front & 1) * o->w * o->h * 4;
++		glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
++		if (es3) glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
++		glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, o->w, o->h, 0, GL_RGBA, GL_UNSIGNED_BYTE, px);
++	}
++	glBindFramebuffer(GL_FRAMEBUFFER, 0);
++	glViewport(0, 0, w, h);
++	glDisable(GL_SCISSOR_TEST); glDisable(GL_DEPTH_TEST); glDisable(GL_CULL_FACE); glDisable(GL_STENCIL_TEST);
++	glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
++	glEnable(GL_BLEND);
++	glBlendEquation(GL_FUNC_ADD);
++	glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);        // premultiplied
++	glBindBuffer(GL_ARRAY_BUFFER, 0);
++	glUseProgram(g_mochiProg);
++	glUniform1i(g_mochiLoc, 0);
++	glEnableVertexAttribArray(14);
++	glEnableVertexAttribArray(15);
++	glVertexAttribPointer(14, 2, GL_FLOAT, GL_FALSE, 0, pos);
++	glVertexAttribPointer(15, 2, GL_FLOAT, GL_FALSE, 0, tc);
++	glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
++	glDisableVertexAttribArray(14);
++	glDisableVertexAttribArray(15);
++
++	// put everything back
++	glUseProgram(prog);
++	glBindTexture(GL_TEXTURE_2D, tex);
++	glActiveTexture(atex);
++	glBindBuffer(GL_ARRAY_BUFFER, abuf);
++	glBindFramebuffer(GL_FRAMEBUFFER, fbo);
++	glViewport(vp[0], vp[1], vp[2], vp[3]);
++	glPixelStorei(GL_UNPACK_ALIGNMENT, align);
++	glBlendFuncSeparate(bsrc, bdst, bsrca, bdsta);
++	glBlendEquationSeparate(beq, beqa);
++	glColorMask(cmask[0], cmask[1], cmask[2], cmask[3]);
++	if (blend) glEnable(GL_BLEND); else glDisable(GL_BLEND);
++	if (scissor) glEnable(GL_SCISSOR_TEST); else glDisable(GL_SCISSOR_TEST);
++	if (depth) glEnable(GL_DEPTH_TEST); else glDisable(GL_DEPTH_TEST);
++	if (cull) glEnable(GL_CULL_FACE); else glDisable(GL_CULL_FACE);
++	if (stencil) glEnable(GL_STENCIL_TEST); else glDisable(GL_STENCIL_TEST);
++	if (es3) {
++		glPixelStorei(GL_UNPACK_ROW_LENGTH, rowlen);
++		glBindVertexArray(vao);
++	}
++}
++}  // namespace
+ 
+ #if defined(USING_EGL)
+ #include "EGL/egl.h"
+@@ -435,6 +589,7 @@
+ 	bool success = draw_->CreatePresets();
+ 	_assert_(success);
+ 	renderManager_->SetSwapFunction([&]() {
++		MochiOverlayPresent(window_);           // Mochi: its menu over the finished frame
+ #ifdef USING_EGL
+ 		if (useEGLSwap)
+ 			eglSwapBuffers(g_eglDisplay, g_eglSurface);
