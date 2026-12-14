@@ -686,8 +686,11 @@ match its version.
 
 **How much space is left?** Settings → About.
 
-**The games area is only 2 GB?** Yes, on the Mochi card. Use a second card for a big library.
-Any size, FAT32 or exFAT, with a `games` folder.
+**I flashed a 32 GB card and only see 2 GB.** That's normal for now: the Mochi card has a
+fixed 2 GB games area, and the rest of a bigger card is left unused (your computer shows only
+that 2 GB part). For a big library, put your games on a second microSD card (any size, FAT32
+or exFAT) in a folder called `games` and insert it in the console's other slot. Mochi shows
+the games from both cards together.
 
 **How do I quit a game?** Hold **G**: Home appears over the game. Pick **Close game** (it saves), or tap G → Quit to Home.
 
