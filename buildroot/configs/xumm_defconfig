@@ -40,6 +40,8 @@ BR2_PACKAGE_ZLIB=y
 BR2_PACKAGE_LIBPNG=y
 BR2_PACKAGE_FREETYPE=y
 BR2_PACKAGE_DOSFSTOOLS=y
+# fsck.fat: startup.sh repairs a card that wasn't cleanly unmounted (power loss)
+BR2_PACKAGE_DOSFSTOOLS_FSCK_FAT=y
 
 # Wi-Fi (USB dongles) + downloads (game covers): wpa_supplicant, curl over TLS, CA roots,
 # dongle firmware, regulatory db; busybox ntpd sets the clock so certificates validate

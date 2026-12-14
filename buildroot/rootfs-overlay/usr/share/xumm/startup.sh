@@ -26,9 +26,40 @@ ifconfig lo 127.0.0.1 netmask 255.0.0.0 up 2>/dev/null || ip link set lo up 2>/d
 mount -t tmpfs -o size=1m,mode=0755 tmpfs /media
 mkdir -p /media/sd1 /media/sd2
 
+# Card repair: a card that lost power while in use (battery ran out, card pulled) can be
+# left half-written, and later lose a save to a damaged folder. FAT32 and exFAT both mark a
+# card that wasn't cleanly unmounted (FAT32: bit 0 of the boot sector's state byte, 0x41;
+# exFAT: VolumeDirty, bit 1 of VolumeFlags at 106). Only then is it repaired, before
+# anything uses it: a normal start costs nothing. Fixes happen quietly (logged in
+# mochi/logs/card-check.log); damage that can't be fixed is said on Home.
+CHK=/tmp/card-check.log
+card_fix() {                                       # $1: a partition, unmounted
+  [ -b "$1" ] || return 0
+  if [ "$(dd if="$1" bs=1 skip=3 count=5 2>/dev/null)" = EXFAT ]; then
+    f=$(dd if="$1" bs=1 skip=106 count=1 2>/dev/null | od -An -tu1 | tr -d ' \n')
+    [ $(( ${f:-0} & 2 )) -ne 0 ] || return 0
+    command -v fsck.exfat > /dev/null || { echo "$(date '+%F %T') $1: dirty, no fsck.exfat" >> $CHK; return 0; }
+    echo "$(date '+%F %T') $1: exFAT not cleanly unmounted: checking" >> $CHK
+    fsck.exfat -y "$1" >> $CHK 2>&1; r=$?
+    echo "  result $r (0 fine, 1 fixed, 4 errors left, 8 couldn't check)" >> $CHK
+    # exfatprogs: 4 = errors left uncorrected, 8 = the check itself failed
+    [ "$r" = 4 ] || [ "$r" = 8 ] &&
+      echo "The card has damage Mochi couldn't repair: copy the mochi folder to a computer" > /tmp/xumm-toast
+  elif [ "$(dd if="$1" bs=1 skip=82 count=5 2>/dev/null)" = FAT32 ]; then
+    f=$(dd if="$1" bs=1 skip=65 count=1 2>/dev/null | od -An -tu1 | tr -d ' \n')
+    [ $(( ${f:-0} & 1 )) -ne 0 ] || return 0
+    command -v fsck.fat > /dev/null || { echo "$(date '+%F %T') $1: dirty, no fsck.fat" >> $CHK; return 0; }
+    echo "$(date '+%F %T') $1: FAT32 not cleanly unmounted: checking" >> $CHK
+    fsck.fat -a -w "$1" >> $CHK 2>&1; r=$?      # (-a repairs whatever it finds)
+    echo "  result $r (0 fine, 1 found and fixed)" >> $CHK
+  fi
+  return 0
+}
+
 # root=/dev/mmcblkNp2 (read-only squashfs) -> the same card's p1 is our FAT partition
 root=$(sed -n 's/.*root=\([^ ]*\).*/\1/p' /proc/cmdline)
 disk=${root%p2}
+card_fix "${disk}p1"
 mount -t vfat -o rw,noatime,utf8,shortname=mixed "${disk}p1" /media/sd1 || true
 # the boot logo again, straight after the display driver took over (it blanks the screen):
 # the bootloader's picture stays up until Home lifts it away (no black gap)
@@ -37,6 +68,7 @@ mount -t vfat -o rw,noatime,utf8,shortname=mixed "${disk}p1" /media/sd1 || true
 # rename on the same card, nothing is copied or deleted
 if [ -d /media/sd1/xumm ] && [ ! -e /media/sd1/mochi ]; then mv /media/sd1/xumm /media/sd1/mochi && sync; fi
 mkdir -p /media/sd1/games /media/sd1/bios /media/sd1/mochi/logs
+[ -s $CHK ] && cat $CHK >> /media/sd1/mochi/logs/card-check.log && : > $CHK
 
 # games area: on a card bigger than the Mochi image, the unused rest of the card becomes
 # partition 3 (exFAT "MOCHI GAMES", a second drive on a PC), made once on the first start.
@@ -60,6 +92,7 @@ if [ -b "${disk}p3" ]; then
       echo "Made room for games: the rest of the card is ready" > /tmp/xumm-toast
     fi
   fi
+  [ -e "$GA" ] || card_fix "${disk}p3"
   [ -e "$GA" ] || { mount -t exfat -o rw,noatime "${disk}p3" /media/sd3 2>>"$GALOG" &&
     mkdir -p /media/sd3/games /media/sd3/music; }
 fi
@@ -90,6 +123,7 @@ fi
 # any other card: first partition, FAT32 or exFAT
 for d in /dev/mmcblk0p1 /dev/mmcblk1p1 /dev/mmcblk2p1; do
   [ -b "$d" ] && [ "$d" != "${disk}p1" ] || continue
+  card_fix "$d"
   mount -t vfat -o rw,noatime,utf8 "$d" /media/sd2 2>/dev/null ||
     mount -t exfat -o rw,noatime "$d" /media/sd2 2>/dev/null || true
   break
