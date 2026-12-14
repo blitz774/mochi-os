@@ -47,6 +47,9 @@
 #define GAMES1 "/media/sd1/games"
 #define GAMES2 "/media/sd2/games"
 #endif
+#ifndef GAMES3                   /* the rest of the Mochi card: games area (startup.sh) */
+#define GAMES3 "/media/sd3/games"
+#endif
 #ifndef FONTDIR
 #define FONTDIR "/usr/share/fonts/inter"
 #define FONTDIR_FALLBACK "/usr/share/fonts/dejavu"
@@ -3045,6 +3048,14 @@ static int card_info(int k, unsigned long long *fr, unsigned long long *tot) {  
   struct statvfs v;
   if (on && !statvfs(mnt, &v) && v.f_blocks) {
     cf[k] = (unsigned long long)v.f_bavail * v.f_frsize; ct[k] = (unsigned long long)v.f_blocks * v.f_frsize; ok[k] = 1;
+    char g3[512]; snprintf(g3, sizeof g3, "%s", GAMES3);         /* the Mochi card's games area */
+    char *s3 = strrchr(g3, '/'); if (s3) *s3 = 0;               /* counts as the same card */
+    FILE *m = k ? NULL : fopen("/proc/mounts", "r"); int on3 = 0; char ml[600], md[256], mm[256];
+    while (m && !on3 && fgets(ml, sizeof ml, m)) on3 = sscanf(ml, "%255s %255s", md, mm) == 2 && !strcmp(mm, g3);
+    if (m) fclose(m);
+    if (on3 && !statvfs(g3, &v) && v.f_blocks) {
+      cf[k] += (unsigned long long)v.f_bavail * v.f_frsize; ct[k] += (unsigned long long)v.f_blocks * v.f_frsize;
+    }
   }
   *fr = cf[k]; *tot = ct[k];
   return ok[k];
@@ -4236,13 +4247,13 @@ static int del_run(void) {                           /* 1 = the game is gone */
     if (unlink(del_list[i]) && errno != ENOENT) ok = 0;
   /* the game's own folders (games/ps1/Big Saga/, .../discs/) go too once empty,
    * deepest first; a system folder (games/ps1) or the games folder itself never does */
-  static const char *const roots[] = {GAMES1, GAMES2};
+  static const char *const roots[] = {GAMES1, GAMES2, GAMES3};
   for (int i = del_n - 1; ok && i >= 0; i--) {
     char dir[512]; snprintf(dir, sizeof dir, "%s", del_list[i]);
     for (char *sl = strrchr(dir, '/'); sl; sl = strrchr(dir, '/')) {
       *sl = 0;
       int inside = 0;
-      for (int r = 0; r < 2; r++) {
+      for (int r = 0; r < 3; r++) {
         size_t L = strlen(roots[r]);
         inside |= !strncmp(dir, roots[r], L) && dir[L] == '/' && strchr(dir + L + 1, '/') != NULL;
       }
@@ -5160,8 +5171,8 @@ static void mu_scan_dir(const char *dir, int depth) {
   if (d) closedir(d);
 }
 static int mu_cmp(const void *a, const void *b) { return strcasecmp((const char *)a, (const char *)b); }
-static void music_root(int k, char *out, size_t n) {   /* <card>/music */
-  snprintf(out, n, "%s", k ? GAMES2 : GAMES1);
+static void music_root(int k, char *out, size_t n) {   /* <card>/music; 2 = the games area */
+  snprintf(out, n, "%s", k == 2 ? GAMES3 : k ? GAMES2 : GAMES1);
   char *sl = strrchr(out, '/'); if (sl) *sl = 0;
   size_t l = strlen(out); snprintf(out + l, n - l, "/music");
 }
@@ -5175,6 +5186,8 @@ static void music_scan(void) {
   music_root(0, r, sizeof r); mkdir(r, 0755); mu_scan_dir(r, 0);
   char r2[300]; music_root(1, r2, sizeof r2);
   if (strcmp(r2, r)) mu_scan_dir(r2, 0);                /* (the same folder only once) */
+  char r3[300]; music_root(2, r3, sizeof r3);
+  if (strcmp(r3, r) && strcmp(r3, r2)) mu_scan_dir(r3, 0);
   qsort(trk, ntrk, sizeof trk[0], mu_cmp);
   mu_cur = -1;                                          /* the playing song keeps its place */
   for (int i = 0; *keep && i < ntrk; i++) if (!strcmp(trk[i], keep)) mu_cur = i;
@@ -7885,6 +7898,56 @@ static int powerd(void) {
 }
 
 /* ---------------------------------------------------------------- main */
+#include <linux/fs.h>
+#include <linux/blkpg.h>
+/* --expand <disk>: the boot card's unused space becomes a games area. A Mochi card is
+ * FAT32 (partition 1) + the system (partition 2, 0x83) and nothing after it; on a card
+ * bigger than the image, partition 3 (exFAT, formatted by startup.sh) is added from the
+ * next 4 MiB boundary after partition 2 to the end of the card. Nothing else is written.
+ * Exit: 0 = added and the kernel knows it, 3 = added but needs a restart to show up,
+ * 2 = nothing to do (not a Mochi card, already used, or under 1 GiB free), 1 = error. */
+static unsigned rd32(const unsigned char *b) { return b[0] | b[1] << 8 | b[2] << 16 | (unsigned)b[3] << 24; }
+static void wr32(unsigned char *b, unsigned v) { b[0] = v; b[1] = v >> 8; b[2] = v >> 16; b[3] = v >> 24; }
+static int expand_card(const char *disk) {
+  int fd = open(disk, O_RDWR | O_SYNC);
+  if (fd < 0) { perror("expand: open"); return 1; }
+  unsigned char mbr[512];
+  unsigned long long bytes = 0;
+  struct stat fst;                                         /* (an image file, for testing) */
+  if (ioctl(fd, BLKGETSIZE64, &bytes) && !fstat(fd, &fst) && S_ISREG(fst.st_mode)) bytes = (unsigned long long)fst.st_size;
+  if (pread(fd, mbr, 512, 0) != 512 || !bytes) { perror("expand: read"); close(fd); return 1; }
+  if (mbr[510] != 0x55 || mbr[511] != 0xAA) { fprintf(stderr, "expand: no partition table\n"); close(fd); return 2; }
+  unsigned char *e = mbr + 446;
+  unsigned t1 = e[4], t2 = e[16 + 4], t3 = e[32 + 4], t4 = e[48 + 4];
+  unsigned long long s1 = rd32(e + 8), n1 = rd32(e + 12), s2 = rd32(e + 16 + 8), n2 = rd32(e + 16 + 12);
+  if (!(t1 == 0x0B || t1 == 0x0C) || t2 != 0x83 || t3 || t4 || !n1 || !n2 || s2 < s1 + n1) {
+    fprintf(stderr, "expand: not a fresh Mochi card (types %02x %02x %02x %02x)\n", t1, t2, t3, t4);
+    close(fd); return 2;
+  }
+  unsigned long long total = bytes / 512, start = (s2 + n2 + 8191) / 8192 * 8192;
+  if (total > 0xFFFFFFFFULL) total = 0xFFFFFFFFULL;        /* the MBR's limit: 2 TiB */
+  if (total <= start || total - start < 2097152ULL) {       /* under 1 GiB left */
+    fprintf(stderr, "expand: %llu MiB free after the system: nothing to do\n", total > start ? (total - start) / 2048 : 0);
+    close(fd); return 2;
+  }
+  unsigned long long size = (total - start) / 8192 * 8192;
+  unsigned char *p3 = e + 32;
+  memset(p3, 0, 16);
+  p3[1] = 0xFE; p3[2] = 0xFF; p3[3] = 0xFF;                 /* CHS: "use the LBA" */
+  p3[4] = 0x07;                                             /* exFAT */
+  p3[5] = 0xFE; p3[6] = 0xFF; p3[7] = 0xFF;
+  wr32(p3 + 8, (unsigned)start); wr32(p3 + 12, (unsigned)size);
+  if (pwrite(fd, mbr, 512, 0) != 512 || fsync(fd)) { perror("expand: write"); close(fd); return 1; }
+  fprintf(stderr, "expand: partition 3 at sector %llu, %llu MiB\n", start, size / 2048);
+  struct blkpg_partition bp = {0};
+  bp.start = (long long)start * 512; bp.length = (long long)size * 512; bp.pno = 3;
+  struct blkpg_ioctl_arg ba = {0};
+  ba.op = BLKPG_ADD_PARTITION; ba.datalen = sizeof bp; ba.data = &bp;
+  int r = ioctl(fd, BLKPG, &ba) ? 3 : 0;
+  if (r) perror("expand: tell the kernel (a restart will)");
+  close(fd);
+  return r;
+}
 #include "webd.c"
 static TTF_Font *font(const char *inter, const char *fallback, int size) {
   char p[300];
@@ -7964,6 +8027,7 @@ int main(int argc, char **argv) {
     setvbuf(stderr, NULL, _IOLBF, 0);
     return gwatch_sa(argc > 2 ? atoi(argv[2]) : -1);
   }
+  if (argc > 2 && !strcmp(argv[1], "--expand")) return expand_card(argv[2]);
   if (argc > 1 && !strcmp(argv[1], "--powerd")) { setvbuf(stderr, NULL, _IOLBF, 0); return powerd(); }
   if (argc > 2 && !strcmp(argv[1], "--webd")) { setvbuf(stderr, NULL, _IOLBF, 0); return webd(argv[2]); }
   if (argc > 2 && !strcmp(argv[1], "--launch")) {   /* Home over a game picked another one */
@@ -7971,7 +8035,7 @@ int main(int argc, char **argv) {
     FILE *rc = fopen("/tmp/retroarch.cfg", "r"); char l[256];   /* L2's index (rewind) */
     while (rc && fgets(l, sizeof l, rc)) if (sscanf(l, "input_player1_l2_btn = \"%d\"", &ra_l2_btn) == 1) break;
     if (rc) fclose(rc);
-    scan(GAMES1, 0); scan(GAMES2, 0); favs_load(); playtime_load();
+    scan(GAMES1, 0); scan(GAMES2, 0); scan(GAMES3, 0); favs_load(); playtime_load();
     char m[160] = "That game isn't on the card any more";
     for (int g = 0; g < ngames; g++)
       if (!strcmp(games[g].path, argv[2])) { if (launch_write(g, m, sizeof m)) return 0; break; }
@@ -8034,7 +8098,7 @@ int main(int argc, char **argv) {
   }
   settings_load(); theme(); apply_brightness(); apply_volume();
   ra_load();
-  scan(GAMES1, 0); scan(GAMES2, 0);
+  scan(GAMES1, 0); scan(GAMES2, 0); scan(GAMES3, 0);
   favs_load(); playtime_load(); hidden_load();
   build_order();
   cov_scan_have();
