@@ -651,6 +651,7 @@ static const char *wall_label(void);
 static void wall_step(int d);
 static int set_pin = -1, set_pinlen = 0;   /* parental PIN for Settings (-1 = none) */
 static int ra_l2_btn = -1;                 /* RetroArch's index of the L2 button */
+static int ra_l2_axis = 0;                 /* 1: L2 is SDL's left trigger (RetroArch axis +4) */
 /* systems light enough to rewind on the RK3326, and that never use L2 themselves */
 static int sys_rewind(const char *k) {
   static const char *const RW[] = {"nes", "gb", "gbc", "sms", "gg", "sg1000", "pce", "ngp", "ngpc",
@@ -970,7 +971,7 @@ static void write_retroarch_cfg(void) {
   /* SDL2 turns pads it recognises into "game controllers"; RetroArch then indexes buttons
    * by SDL_GameControllerButton, not by raw joystick button. Ask SDL which it will be and
    * translate, so the mapping is right either way. */
-  int remap[KEY_MAX + 1], ctl_mode = 0;
+  int remap[KEY_MAX + 1], ctl_mode = 0, l2ax = 0, r2ax = 0;
   for (int c = 0; c <= KEY_MAX; c++) remap[c] = idx[c];
   (void)ctl_mode;
 #ifndef PREVIEW
@@ -987,6 +988,11 @@ static void write_retroarch_cfg(void) {
           if (bb.bindType == SDL_CONTROLLER_BINDTYPE_BUTTON && bb.value.button == idx[c]) { remap[c] = b; break; }
         }
       }
+      /* L2/R2: SDL makes them triggers (its mapping for this pad: "lefttrigger:bN"), which
+       * RetroArch reads as axes +4/+5 in controller mode, not as buttons. Without this
+       * they were never bound: no L2/R2 in RetroArch games, and no rewind (device report) */
+      l2ax = SDL_GameControllerGetBindForAxis(gc, SDL_CONTROLLER_AXIS_TRIGGERLEFT).bindType != SDL_CONTROLLER_BINDTYPE_NONE;
+      r2ax = SDL_GameControllerGetBindForAxis(gc, SDL_CONTROLLER_AXIS_TRIGGERRIGHT).bindType != SDL_CONTROLLER_BINDTYPE_NONE;
       char *m = SDL_GameControllerMapping(gc);
       fprintf(stderr, "pad: SDL game controller, mapping %s\n", m ? m : "?");
       /* SDL's mapping for this pad leaves G out; DSperate (DS) uses G as its hotkey
@@ -1075,7 +1081,10 @@ static void write_retroarch_cfg(void) {
    * past the dead zone); the N64 cores' own stick dead zone is 0 (CORE_OPTS) */
   fprintf(f, "input_analog_deadzone = \"%.2f\"\ninput_analog_sensitivity = \"%.2f\"\n",
           SDZ_PCT[set_sdz] / 100.0, SSENS_PCT[set_ssens] / 100.0);
+  if (remap[BTN_TL2] < 0 && l2ax) fputs("input_player1_l2_axis = \"+4\"\n", f);
+  if (remap[BTN_TR2] < 0 && r2ax) fputs("input_player1_r2_axis = \"+5\"\n", f);
   ra_l2_btn = remap[BTN_TL2];                         /* (rewind hotkey, per game: write_game_cfg) */
+  ra_l2_axis = ra_l2_btn < 0 && l2ax;
   /* no input_menu_toggle_btn: G is handled by --gwatch over the command port, a second
    * binding would open and close the menu on the same press */
   /* RetroAchievements: RetroArch logs in with the saved token; unlocks pop up in game */
@@ -5083,9 +5092,11 @@ static void write_game_cfg(int sys) {
   fprintf(f, "video_max_swapchain_images = \"%d\"\n", paced ? 3 : 2);
   /* rewind (Settings): hold L2. Only for light systems that don't use L2, and only bound
    * for those games, so L2 keeps working normally everywhere else */
-  if (set_rewind && sys_rewind(k) && ra_l2_btn >= 0)
-    fprintf(f, "rewind_enable = \"true\"\nrewind_granularity = \"1\"\nrewind_buffer_size = \"41943040\"\n"
-               "input_rewind_btn = \"%d\"\n", ra_l2_btn);
+  if (set_rewind && sys_rewind(k) && (ra_l2_btn >= 0 || ra_l2_axis)) {
+    fputs("rewind_enable = \"true\"\nrewind_granularity = \"1\"\nrewind_buffer_size = \"41943040\"\n", f);
+    if (ra_l2_btn >= 0) fprintf(f, "input_rewind_btn = \"%d\"\n", ra_l2_btn);
+    else fputs("input_rewind_axis = \"+4\"\n", f);
+  }
   fclose(f);
 }
 static void music_leave(void);
@@ -7969,7 +7980,10 @@ int main(int argc, char **argv) {
   if (argc > 2 && !strcmp(argv[1], "--launch")) {   /* Home over a game picked another one */
     settings_load(); ra_load();
     FILE *rc = fopen("/tmp/retroarch.cfg", "r"); char l[256];   /* L2's index (rewind) */
-    while (rc && fgets(l, sizeof l, rc)) if (sscanf(l, "input_player1_l2_btn = \"%d\"", &ra_l2_btn) == 1) break;
+    while (rc && fgets(l, sizeof l, rc)) {
+      if (sscanf(l, "input_player1_l2_btn = \"%d\"", &ra_l2_btn) == 1) break;
+      if (!strncmp(l, "input_player1_l2_axis = \"+4\"", 28)) ra_l2_axis = 1;
+    }
     if (rc) fclose(rc);
     scan(GAMES1, 0); scan(GAMES2, 0); favs_load(); playtime_load();
     char m[160] = "That game isn't on the card any more";
