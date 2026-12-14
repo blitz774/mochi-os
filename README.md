@@ -528,7 +528,7 @@ of the list. Mochi's defaults are right for nearly everyone, so most people neve
 | **Show systems** | hide systems you don't play from Home and All games (their games stay on the card) |
 | **Top bar** | time and battery %, just one of them, or icons only |
 | **Confirm button** | which button confirms in Mochi's menus: *A* (right, like Nintendo) or *B* (bottom) |
-| **Rewind** | hold **L2** to go back in time in NES, Game Boy, Genesis and other light systems |
+| **Rewind** | hold **L2** to go back in time in NES, SNES, Game Boy, GBA, Genesis and most other 2D systems |
 | **Start in last game** | switching on goes straight back into the last game (any button stays on Home) |
 | **Sleep** | *Light*: instant wake (default). *Deep* (beta): lowest drain, wakes a bit slower |
 | **Auto sleep** | Never / 5 / 10 / 15 / 30 minutes without a button press |

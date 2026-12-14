@@ -658,7 +658,8 @@ static int ra_l2_axis = 0;                 /* 1: L2 is SDL's left trigger (Retro
 /* systems light enough to rewind on the RK3326, and that never use L2 themselves */
 static int sys_rewind(const char *k) {
   static const char *const RW[] = {"nes", "gb", "gbc", "sms", "gg", "sg1000", "pce", "ngp", "ngpc",
-                                   "ws", "wsc", "a2600", "a7800", "lynx", "coleco", "md", "pokemini", "vb"};
+                                   "ws", "wsc", "a2600", "a7800", "lynx", "coleco", "md", "pokemini", "vb",
+                                   "gba", "snes"};   /* (these two: a rewind point every 2nd frame) */
   for (size_t i = 0; i < sizeof RW / sizeof RW[0]; i++) if (!strcmp(k, RW[i])) return 1;
   return 0;
 }
@@ -2782,7 +2783,7 @@ static void draw_settings(void) {
     [ST_LOOK] = "Sharp pixels, smooth, a handheld LCD grid, or old-TV scanlines.",
     [ST_ROT] = "Turn the game picture if a game shows sideways.",
     [ST_PERF] = "Auto: full speed for PSP, N64, DS, PS1, SNES and GBA, cool and quiet for the rest.",
-    [ST_REWIND] = "Hold L2 to go back in time (NES, Game Boy, Genesis and other light systems).",
+    [ST_REWIND] = "Hold L2 to go back in time (NES, SNES, Game Boy, GBA, Genesis and more).",
     [ST_ABSWAP] = "Which button confirms in Mochi's menus. Games are not changed.",
     [ST_RESUME] = "Switching on goes straight back into the last game (B stays on Home).",
     [ST_SLEEP] = "Light: screen off and game paused, wakes instantly.  Deep: lowest drain (beta).",
@@ -5104,7 +5105,9 @@ static void write_game_cfg(int sys) {
   /* rewind (Settings): hold L2. Only for light systems that don't use L2, and only bound
    * for those games, so L2 keeps working normally everywhere else */
   if (set_rewind && sys_rewind(k) && (ra_l2_btn >= 0 || ra_l2_axis)) {
-    fputs("rewind_enable = \"true\"\nrewind_granularity = \"1\"\nrewind_buffer_size = \"41943040\"\n", f);
+    /* GBA/SNES states are bigger: a rewind point every 2nd frame keeps it light */
+    int every2 = !strcmp(k, "gba") || !strcmp(k, "snes");
+    fprintf(f, "rewind_enable = \"true\"\nrewind_granularity = \"%d\"\nrewind_buffer_size = \"41943040\"\n", every2 ? 2 : 1);
     if (ra_l2_btn >= 0) fprintf(f, "input_rewind_btn = \"%d\"\n", ra_l2_btn);
     else fputs("input_rewind_axis = \"+4\"\n", f);
   }
