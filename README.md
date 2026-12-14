@@ -291,6 +291,7 @@ File names are case-sensitive: use them exactly as written.
 | **Down** (Home) | to the round buttons: All games · Album · Music · Settings · Power |
 | **L / R** (All games) | switch filter: All, Favourites, one system at a time |
 | **START** (All games) | search by name |
+| **SELECT** (All games) | surprise me: jumps to a random game in the list |
 | **Hold SELECT + START for 3 s** (Home) | open Settings when they are hidden (kids mode) |
 
 ### While playing
@@ -538,7 +539,7 @@ of the list. Mochi's defaults are right for nearly everyone, so most people neve
 | **Game rotation** | turn the game picture if a game shows sideways |
 | **Performance** | *Auto* (the highest clock speeds for PSP, N64, PS1, SNES, GBA, DS; cool and quiet for the rest), *Maximum*, *Battery saver* |
 | **Tile picture** | Home tiles show the box cover, or the last scene you played |
-| **Game order** | how All games is sorted: *Recent first*, *A to Z*, *Most played* |
+| **Game order** | how All games is sorted: *Recent first*, *A to Z*, *Most played*, *Newest added* (what you just copied to the card first) |
 | **Show systems** | hide systems you don't play from Home and All games (their games stay on the card) |
 | **Top bar** | time and battery %, just one of them, or icons only |
 | **Confirm button** | which button confirms in Mochi's menus: *A* (right, like Nintendo) or *B* (bottom) |

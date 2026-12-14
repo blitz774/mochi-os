@@ -560,6 +560,12 @@ static void fmt_duration(int secs, char *out, size_t n) {
   else snprintf(out, n, "%d h %d min", secs / 3600, secs / 60 % 60);
 }
 
+static time_t g_added[MAXG];                       /* (game file dates, for "Newest added") */
+static int cmp_title(const void *a, const void *b);
+static int cmp_added(const void *a, const void *b) {
+  time_t x = g_added[*(const int *)a], y = g_added[*(const int *)b];
+  return x != y ? (x < y ? 1 : -1) : cmp_title(a, b);
+}
 /* recents first (most recent first), then everything else alphabetically.
  * Kids mode with favourites: only the favourites are shown. */
 static void build_order(void) {
@@ -584,9 +590,14 @@ static void build_order(void) {
   qsort(rest, nr, sizeof rest[0], cmp_title);
   for (int i = 0; i < nr; i++) order[start + i] = rest[i];
   norder = start + nr;
-  /* All games: recent first (= Home's order), A to Z, or most played first */
+  /* All games: recent first (= Home's order), A to Z, most played first, or newest added
+   * (the game file's date: what was just copied to the card comes first) */
   memcpy(aorder, order, sizeof order[0] * norder);
-  if (set_sort) qsort(aorder, norder, sizeof aorder[0], set_sort == 1 ? cmp_title : cmp_played);
+  if (set_sort == 3) {
+    struct stat st;
+    for (int i = 0; i < norder; i++) g_added[aorder[i]] = stat(games[aorder[i]].path, &st) ? 0 : st.st_mtime;
+    qsort(aorder, norder, sizeof aorder[0], cmp_added);
+  } else if (set_sort) qsort(aorder, norder, sizeof aorder[0], set_sort == 1 ? cmp_title : cmp_played);
 }
 
 static void add_recent(const char *path) {
@@ -778,7 +789,7 @@ static void settings_load(void) {
     else if (!strcmp(k, "tz")) set_tz = TZONES[tz_index(v)].id;          /* unknown id: UTC */
     else if (!strcmp(k, "look")) set_look = v >= 0 && v <= 3 ? v : 0;
     else if (!strcmp(k, "status")) set_status = v >= 0 && v <= 3 ? v : 0;
-    else if (!strcmp(k, "sort")) set_sort = v >= 0 && v <= 2 ? v : 0;
+    else if (!strcmp(k, "sort")) set_sort = v >= 0 && v <= 3 ? v : 0;
     else if (!strcmp(k, "rewind")) set_rewind = v != 0;
     else if (!strcmp(k, "abswap")) set_abswap = v != 0;
     else if (!strcmp(k, "resume")) set_resume = v != 0;
@@ -2862,7 +2873,7 @@ static float a_tk[NSET];                               /* toggle knobs (animated
 static int a_tk_init[NSET];
 static const char *const LOOK_NAMES[4] = {"Sharp", "Smooth", "LCD grid", "CRT"};
 static const char *const STATUS_NAMES[4] = {"Time + battery %", "Time", "Battery %", "Icons only"};
-static const char *const SORT_NAMES[3] = {"Recent first", "A to Z", "Most played"};
+static const char *const SORT_NAMES[4] = {"Recent first", "A to Z", "Most played", "Newest added"};
 static int card_info(int k, unsigned long long *fr, unsigned long long *tot);
 static void fmt_bytes(long long b, char *out, size_t n);
 static float a_sscroll;
@@ -5824,6 +5835,7 @@ static const struct { const char *k1, *k2, *what; } HELPROWS[] = {
   {"G", NULL, "In a game: the Mochi menu (save slots, fast forward, cheats)"},
   {"G", "hold", "In a game: Home (the game waits; carry on or switch)"},
   {"G", "R", "Take a screenshot, on Home or in a game (see Album)"},
+  {"G", "L1", "In a game: quick save to slot 4.  G + L2: load it"},
   {"POWER", NULL, "Tap: sleep and wake.  Hold 3 s: save and switch off"},
   {"VOL", NULL, "Volume, in menus and in games"},
   {"A", NULL, "Play, choose"},
@@ -5832,6 +5844,7 @@ static const struct { const char *k1, *k2, *what; } HELPROWS[] = {
   {"Y", NULL, "Add or remove a favourite"},
   {"L", "R", "All games: switch system.  Music: previous / next song"},
   {"START", NULL, "All games: search by name"},
+  {"SELECT", NULL, "All games: surprise me (jumps to a random game)"},
   {"SELECT", "START", "Hold 3 s on Home: Settings in kids mode"},
   {"L2", "hold", "Rewind (if turned on; not N64, PS1, PSP, DS)"},
   {"L2", NULL, "DS: flip screens.  Right stick + R2: touch"},
@@ -6440,6 +6453,11 @@ static void handle_key(int code) {
       if (!nfav && afilter == FAVK) afilter = 0;
       play(fav[g] ? S_TOGGLE_ON : S_TOGGLE_OFF); sfx_done = 1;
     }
+    if (code == BTN_SELECT && n > 1) {                /* Surprise me: a random game of this list */
+      int r = asel;
+      while (r == asel) r = (int)((unsigned)rand() % (unsigned)n);
+      asel = r; play(S_SELECT); sfx_done = 1;
+    }
     if (code == BTN_START) {                          /* search: edit the current words */
       open_keyboard(); kb_purpose = KB_SEARCH; kb_show = 1; afilter = 0;
       snprintf(kb_text, sizeof kb_text, "%s", search_q);
@@ -6535,7 +6553,7 @@ static void handle_key(int code) {
       if (da) { set_mmusic = !set_mmusic; play(set_mmusic ? S_TOGGLE_ON : S_TOGGLE_OFF); sfx_done = 1; music_home_auto(); }
       break;
     case ST_STATUS: if (da) set_status = (set_status + da + 4) % 4; break;
-    case ST_SORT: if (da) { set_sort = (set_sort + da + 3) % 3; build_order(); asel = 0; } break;
+    case ST_SORT: if (da) { set_sort = (set_sort + da + 4) % 4; build_order(); asel = 0; } break;
     case ST_LOOK: if (da) { set_look = (set_look + da + 4) % 4; write_retroarch_cfg(); } break;
     case ST_REWIND: if (da) { set_rewind = !set_rewind; play(set_rewind ? S_TOGGLE_ON : S_TOGGLE_OFF); sfx_done = 1; } break;
     case ST_ABSWAP: if (da) set_abswap = !set_abswap; break;
@@ -8605,6 +8623,7 @@ int main(int argc, char **argv) {
   }
   settings_load(); theme(); apply_brightness(); apply_volume();
   ra_load(); ver_load();
+  srand((unsigned)time(NULL) ^ ((unsigned)getpid() << 8));   /* (Surprise me) */
   scan(GAMES1, 0); scan(GAMES2, 0); scan(GAMES3, 0);
   favs_load(); playtime_load(); hidden_load();
   build_order();
