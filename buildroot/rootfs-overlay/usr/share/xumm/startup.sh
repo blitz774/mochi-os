@@ -59,11 +59,15 @@ card_fix() {                                       # $1: a partition, unmounted
 # root=/dev/mmcblkNp2 (read-only squashfs) -> the same card's p1 is our FAT partition
 root=$(sed -n 's/.*root=\([^ ]*\).*/\1/p' /proc/cmdline)
 disk=${root%p2}
+# the boot logo again, straight after the display driver took over (it blanks the screen):
+# the bootloader's picture stays up until Home lifts it away (no black gap). Read from a
+# read-only mount first, so a card check after a power cut happens behind the logo.
+if mount -t vfat -o ro "${disk}p1" /media/sd1 2>/dev/null; then
+  /usr/bin/xumm-launcher --splash /media/sd1/logo.bmp 2>/dev/null || true
+  umount /media/sd1 2>/dev/null
+fi
 card_fix "${disk}p1"
 mount -t vfat -o rw,noatime,utf8,shortname=mixed "${disk}p1" /media/sd1 || true
-# the boot logo again, straight after the display driver took over (it blanks the screen):
-# the bootloader's picture stays up until Home lifts it away (no black gap)
-/usr/bin/xumm-launcher --splash /media/sd1/logo.bmp 2>/dev/null || true
 # the OS was called xumm: move its data folder (saves, settings, covers) once - a plain
 # rename on the same card, nothing is copied or deleted
 if [ -d /media/sd1/xumm ] && [ ! -e /media/sd1/mochi ]; then mv /media/sd1/xumm /media/sd1/mochi && sync; fi

@@ -3,4 +3,5 @@
 ::respawn:/usr/share/xumm/session.sh
 ttyS2::respawn:/sbin/getty -L ttyS2 1500000 vt100
 ::shutdown:/bin/sync
+::shutdown:/bin/sh /usr/share/xumm/shutdown.sh
 ::shutdown:/bin/umount -a -r

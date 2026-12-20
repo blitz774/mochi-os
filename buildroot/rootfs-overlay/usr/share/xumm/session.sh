@@ -108,6 +108,7 @@ while true; do
     sync
     # "restart": the launcher only wants a fresh start (e.g. new games were added)
     [ "$action" = restart ] && continue
+    umount /media/sd3 2>/dev/null
     umount /media/sd2 2>/dev/null
     umount /media/sd1 2>/dev/null
     if [ "$action" = reboot ]; then reboot; else poweroff; fi
@@ -193,6 +194,30 @@ while true; do
         sed -i -e "s/^AnalogDeadzone = .*/AnalogDeadzone = $sdz/" \
                -e "s/^AnalogSensitivity = .*/AnalogSensitivity = $sens/" "$P/ppsspp/PSP/SYSTEM/ppsspp.ini"
       fi
+      # buttons: PPSSPP's own SDL defaults expect L/R as pad buttons 7/8, but SDL's
+      # controller layer sends the shoulders as 6 (L) and 5 (R), so L and R did nothing
+      # (device report); its defaults also put its sideways pause menu on L2 and a speed
+      # control on R2. Written whole every launch (a missing key would drop that button).
+      # Device 10 = the first pad; 4000+ = stick directions.
+      cat > "$P/ppsspp/PSP/SYSTEM/controls.ini" <<'EOF'
+[ControlMapping]
+Up = 10-19
+Down = 10-20
+Left = 10-21
+Right = 10-22
+Circle = 10-190
+Cross = 10-189
+Square = 10-191
+Triangle = 10-188
+Start = 10-197
+Select = 10-196
+L = 10-193
+R = 10-192
+An.Up = 10-4003
+An.Down = 10-4002
+An.Left = 10-4001
+An.Right = 10-4000
+EOF
       # game saves made with the RetroArch core: copied over once, never overwritten
       for d in "$DATA/saves/PSP/SAVEDATA"/*; do
         [ -d "$d" ] && [ ! -e "$P/ppsspp/PSP/SAVEDATA/${d##*/}" ] && cp -r "$d" "$P/ppsspp/PSP/SAVEDATA/"
