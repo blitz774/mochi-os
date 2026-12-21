@@ -327,6 +327,15 @@ File names are case-sensitive: use them exactly as written.
 | **R2** (or R3) | touch |
 | **L3** (hold) | microphone ("blow") |
 
+### PSP games
+
+| Button | On the PSP |
+|---|---|
+| **A** (right) / **B** (bottom) | Circle / Cross |
+| **X** (top) / **Y** (left) | Triangle / Square |
+| **L1** or **L2** / **R1** or **R2** | L / R |
+| **Left stick** | analog stick |
+
 ### A second player
 
 Plug a USB controller into the USB-C port (with a USB-C OTG adapter), before or during a
