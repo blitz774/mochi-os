@@ -7757,6 +7757,7 @@ static int gwatch(int limit) {
   sigaction(SIGTERM, &sa, NULL);
   Uint32 down_at = 0, t0 = mono_ms(), last = mono_ms(), drawn_sec = 0;
   int down = 0, fired = 0, warned = 0, shown = 0;
+  static unsigned char seen_key[KEY_CNT];
   if (limit >= 0) fprintf(stderr, "time limit: %d s\n", limit);
   for (;;) {
     if (gw_quit) {                                   /* the game ended: keep the speed summary */
@@ -7792,6 +7793,10 @@ static int gwatch(int limit) {
       struct input_event ev;
       while (read(infd[i], &ev, sizeof ev) == sizeof ev) {
         if (ev.type != EV_KEY) continue;
+        if (ev.value == 1 && ev.code < KEY_CNT && !seen_key[ev.code]) {   /* "a button doesn't work": did it arrive? */
+          seen_key[ev.code] = 1;
+          fprintf(stderr, "first press of button 0x%x\n", ev.code);
+        }
         if (ev.code == BTN_TR && ev.value == 1 && down && !fired && !ig_open) {     /* G + R */
           ra_cmd(s, "SCREENSHOT"); fired = 1;
         }

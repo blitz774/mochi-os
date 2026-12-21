@@ -196,9 +196,11 @@ while true; do
       fi
       # buttons: PPSSPP's own SDL defaults expect L/R as pad buttons 7/8, but SDL's
       # controller layer sends the shoulders as 6 (L) and 5 (R), so L and R did nothing
-      # (device report); its defaults also put its sideways pause menu on L2 and a speed
-      # control on R2. Written whole every launch (a missing key would drop that button).
-      # Device 10 = the first pad; 4000+ = stick directions.
+      # (device report). SDL also names this pad's top button (X) "x" and its left one (Y)
+      # "y", the other way round from an Xbox pad, which swapped Triangle and Square: here
+      # top = Triangle, left = Square, as on a PSP. L2/R2 are a second L/R. Written whole
+      # every launch (a missing key would drop that button). Device 10 = the first pad;
+      # 4000+ = stick directions.
       cat > "$P/ppsspp/PSP/SYSTEM/controls.ini" <<'EOF'
 [ControlMapping]
 Up = 10-19
@@ -207,12 +209,12 @@ Left = 10-21
 Right = 10-22
 Circle = 10-190
 Cross = 10-189
-Square = 10-191
-Triangle = 10-188
+Square = 10-188
+Triangle = 10-191
 Start = 10-197
 Select = 10-196
-L = 10-193
-R = 10-192
+L = 10-193,10-199
+R = 10-192,10-200
 An.Up = 10-4003
 An.Down = 10-4002
 An.Left = 10-4001
@@ -224,12 +226,15 @@ EOF
       done
       auto="$DATA/states/$name.state.auto"
       start=$(date +%s)
-      # G is Mochi's: PPSSPP gets the pad without it (its own menu would be drawn sideways)
+      # G is Mochi's: PPSSPP gets the pad without it (its own menu would be drawn sideways).
+      # L2/R2 go in as plain buttons (paddle1/2 = 199/200 in controls.ini): PPSSPP drops the
+      # first movement of a trigger, so as triggers their first press did nothing
       (
         export XDG_CONFIG_HOME="$P" MOCHI_CMD_PORT=55355 MOCHI_GAME="$name" \
                MOCHI_STATE_BASE="$DATA/states/$name.state" MOCHI_AUTO_STATE="$auto" \
                MOCHI_AUTO_PNG="$auto.png"
-        export SDL_GAMECONTROLLERCONFIG="$(sed 's/,guide:b[0-9]*//' /tmp/xumm-pad-mapping 2>/dev/null)"
+        export SDL_GAMECONTROLLERCONFIG="$(sed -e 's/,guide:b[0-9]*//' -e 's/,lefttrigger:b/,paddle1:b/' \
+                                             -e 's/,righttrigger:b/,paddle2:b/' /tmp/xumm-pad-mapping 2>/dev/null)"
         if [ -s "$auto" ]; then exec ppsspp-sa --fullscreen "--state=$auto" "$rom"   # where you left off
         else exec ppsspp-sa --fullscreen "$rom"; fi
       ) > "$LOGS/retroarch.log" 2>&1
